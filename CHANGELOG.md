@@ -4,6 +4,16 @@ All notable changes to Programmarr are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.2.3] — Unreleased
+
+### Fixed
+
+- **Works with Tunarr 2026.11** (#22). Tunarr 2026.11 sends its library list in pages instead of
+  all at once, and Programmarr crashed reading it: deploys, Save and Apply, live-channel updates,
+  the Add box and exports all failed. Programmarr now reads every page, and still works with older
+  Tunarr. If a page can't be read, that library counts as unreadable (the existing warning) rather
+  than being used half-read. Ported from the upstream fix by jamesmattson (upstream #43).
+
 ## [1.2.2] — Unreleased
 
 ### Security

@@ -89,6 +89,14 @@ def tunarr(monkeypatch):
         return next((v for k, v in TUNARR_PROGRAMS.items() if path.endswith(f"/{k}/programs")), [])
     monkeypatch.setattr(export, "tunarr_get", fake_tunarr_get)
 
+    # Library programs are read through channel_engine.get_library_programs (which pages on
+    # Tunarr 2026.11); this fake Tunarr answers in the older bare-list shape.
+    def fake_api(url, method, path, body=None, timeout=60):
+        if "/media-libraries/" in path:
+            return next((v for k, v in TUNARR_PROGRAMS.items() if path.endswith(f"/{k}/programs")), [])
+        return None
+    monkeypatch.setattr(channel_engine, "api", fake_api)
+
 
 def _run_export(tmp_path, monkeypatch, config, *args):
     monkeypatch.chdir(tmp_path)
