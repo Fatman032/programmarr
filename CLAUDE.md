@@ -109,9 +109,10 @@ Each test seeds a temp `DATA_DIR` with a synthetic `library.csv` (the `seed` fix
 `conftest.py`) — nothing touches a real Plex/Tunarr. Covers `library_facets`, `compose_channels`,
 `validate(append=True)`, `discover_prompt`, and `generate_no_ai`.
 
-**Environments:** **localhost:7979** = local Docker before pushing. **TrueNAS** = production,
-runs `ghcr.io/fatman032/programmarr:latest` with Watchtower (`:latest` moves on every push to
-`main` of this fork, so Watchtower picks up each `main` push).
+**Environments:** test builds run on Aquaman (the dev PC has no Docker): a `git archive` of
+the branch, `docker build` there, before pushing. Production runs
+`ghcr.io/fatman032/programmarr:latest`, which moves on every push to `main` of this fork;
+production only changes when the owner pulls the new image.
 
 **Demo dataset:** `python scripts/make_demo_data.py` (re)generates the committed `demo/` dir
 (synthetic `library.csv` + `channels.json` + safe `config.json`) used for deterministic doc
