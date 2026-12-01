@@ -1,10 +1,15 @@
 name: Build and push Docker image
 
+# Every push publishes an image. main -> :latest (stable), beta -> :beta (testing).
+# Each build is also tagged sha-<short commit> so users can pin or roll back.
 on:
   push:
-    branches: [master, main, jellyfin]   # master: build-check only. main + jellyfin (beta work): FORK ONLY — publish the branch's image
-  release:
-    types: [published]      # the ONLY event that publishes :latest + version tags
+    branches: [main, beta]
+
+# A newer push to the same branch cancels the older build, so :latest/:beta can't end up on an older commit.
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -18,9 +23,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Login only needed when we push: a release, or a main/jellyfin push. Master build-check skips it.
       - name: Log in to GHCR
-        if: github.event_name == 'release' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/jellyfin')
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -32,22 +35,15 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/fatman032/programmarr
-          # :latest and the short v1.1 tag are for normal releases only; a pre-release (beta) gets :beta
           tags: |
-            type=raw,value=latest,enable=${{ github.event_name == 'release' && github.event.release.prerelease == false }}
-            type=raw,value=beta,enable=${{ github.event_name == 'release' && github.event.release.prerelease == true }}
-            type=semver,pattern={{version}}
-            type=semver,pattern=v{{major}}.{{minor}},enable=${{ github.event_name == 'release' && github.event.release.prerelease == false }}
-            type=ref,event=branch,enable=${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/jellyfin') }}
-            type=sha,prefix=sha-,format=short,enable=${{ github.event_name == 'release' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/jellyfin') }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=beta,enable=${{ github.ref == 'refs/heads/beta' }}
+            type=sha,prefix=sha-,format=short
 
-      # Pushes on a release, and on a main/jellyfin push (branch tag + sha- tag only,
-      # e.g. :jellyfin — never :latest or :beta, which come only from a release).
-      # On a master push this is a pure build-check — nothing goes to GHCR.
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: ${{ github.event_name == 'release' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/jellyfin') }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

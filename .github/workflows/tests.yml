@@ -4,7 +4,7 @@ name: Backend tests (fork)
 # pushes as the frontend type-check. Nothing here builds, tags or publishes an image.
 on:
   push:
-    branches: [main, jellyfin]
+    branches: [main, beta]
 
 permissions:
   contents: read

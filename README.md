@@ -21,7 +21,7 @@
 > - **Several commercial filler lists per channel,** and they now actually reach Tunarr when you Apply.
 > - **Jellyfin support** — see [Jellyfin](#jellyfin) below.
 >
-> Images: `ghcr.io/fatman032/programmarr:latest` is the latest release; every build is also tagged `sha-<short commit>` (pin one of those if you want a version that never moves). A **pre-release** (beta) is published on GitHub as a pre-release and tagged `:beta`; `:latest` only ever points at a normal release.
+> Images: `ghcr.io/fatman032/programmarr:latest` is built from every push to `main` (stable). `:beta` is built from every push to `beta` (testing only). Every build is also tagged `sha-<short commit>` (pin one of those if you want a version that never moves).
 
 Programmarr is a self-hosted web app that turns your Plex library into a **curated lineup of themed virtual TV channels** in Tunarr — with a web UI that feels like Sonarr or Radarr.
 
@@ -108,9 +108,8 @@ Replace `/mnt/YourPool/AppData/programmarr/data` with a real path on your pool.
 
 ## Updating
 
-Programmarr only publishes a new image when a **version is released** — your container
-never changes on its own. When a new release is out, the app shows an **"update available"**
-banner in the top bar with a link to the release notes. Update when it suits you:
+A new `:latest` image is published with each stable update. Your container only changes
+when you pull it (or use Watchtower, below). Update when it suits you:
 
 ```bash
 docker compose pull && docker compose up -d
@@ -120,16 +119,15 @@ Your data (config, channels, library export) lives in the mounted `./data` volum
 untouched by an update.
 
 > Prefer hands-off? You can add [Watchtower](https://containrrr.dev/watchtower/) to
-> auto-pull releases — see "Optional: automatic updates with Watchtower" below. Because
-> images now publish only on releases, Watchtower will only ever pull *released versions*,
-> never in-progress work.
+> auto-pull updates — see "Optional: automatic updates with Watchtower" below. On `:latest`,
+> Watchtower pulls each stable build from `main`, never the `:beta` testing builds.
 
 ## Optional: automatic updates with Watchtower
 
 If you'd rather not think about updates at all, add Watchtower to your compose file. It
 checks for a new image on the configured interval and restarts the container automatically
-when one is available. Because Programmarr only publishes images on releases, Watchtower
-will only ever pull released versions — never work-in-progress.
+when one is available. On `:latest` it pulls each stable build from `main` — never the
+`:beta` testing builds.
 
 ```yaml
 services:

@@ -110,8 +110,8 @@ Each test seeds a temp `DATA_DIR` with a synthetic `library.csv` (the `seed` fix
 `validate(append=True)`, `discover_prompt`, and `generate_no_ai`.
 
 **Environments:** **localhost:7979** = local Docker before pushing. **TrueNAS** = production,
-runs `ghcr.io/alpinearchitecture/programmarr:latest` with Watchtower (`:latest` moves only when
-a GitHub Release is cut — not on a master push; Watchtower picks it up shortly after).
+runs `ghcr.io/fatman032/programmarr:latest` with Watchtower (`:latest` moves on every push to
+`main` of this fork, so Watchtower picks up each `main` push).
 
 **Demo dataset:** `python scripts/make_demo_data.py` (re)generates the committed `demo/` dir
 (synthetic `library.csv` + `channels.json` + safe `config.json`) used for deterministic doc
@@ -404,33 +404,18 @@ Refreshing/restarting Plex does not change the icon-suppression behavior itself.
 
 ## Git Workflow
 
-**`master` is the development trunk.** Pushing to it ships **nothing** — a master push runs
-a CI **build-check only** (`docker build` with `push: false`). The public `:latest` image —
-which end users run via the `docker compose` in the README — publishes **only when a GitHub
-Release is cut**. So users receive a new image exactly once per version, never on day-to-day
-commits. This is the whole point: accumulate many changes on trunk, release them as one version.
+**Two branches, two images** (`.github/workflows/docker.yml`): `main` → `:latest` (stable) and
+`beta` → `:beta` (testing). Every build is also tagged `sha-<short commit>` for pinning. A push
+to either branch builds and publishes its image immediately — **pushing is releasing**, so
+nothing is pushed without the owner's approval. New work goes on `beta`; it is merged to `main`
+only when the owner says it's ready.
 
-**Two operations:**
-
-1. **`/ship` — daily work.** Commit + push to the current branch. Small/low-risk work can go
-   straight to master; use a short-lived `feature/…`/`fix/…`/`chore/…` branch for big or
-   abandon-able changes, then merge to master when done. Nothing here deploys.
-
-2. **`/release` — going live.** The single gate that publishes an image. Docker-verifies the
-   current trunk, asks for the new semantic version, bumps `frontend/package.json` +
-   `CHANGELOG.md`, tags `vX.Y.Z`, and cuts the GitHub Release — which fires the versioned GHCR
-   build (`:latest`, `X.Y.Z`, `vX.Y`, `sha-…`). End users then see an in-app **update banner**
-   (via `GET /api/update-check`) and pull on their own schedule.
-
-**The release-readiness gate lives at TAG time, not commit time.** Don't cut a release while
-trunk has half-finished work — but committing in-progress work to trunk is fine and expected.
+**GitHub Releases are notes only** — they build nothing. The in-app update banner
+(`GET /api/update-check`) currently polls the upstream AlpineArchitecture repo's releases, not
+this fork's (known, tracked separately).
 
 **SemVer:** patch = fixes/tweaks; minor = new features/UI/flags/endpoints; major = breaking
-pipeline/schema/API changes. `/release` suggests the bump and always confirms.
-
-**Updates are opt-in for users.** The app polls GitHub for newer releases (toggle in Settings,
-default on) and shows a banner. Watchtower is documented as an *optional* auto-pull; because
-images publish only on releases, even Watchtower users only ever get released versions.
+pipeline/schema/API changes.
 
 **Always:** commit in small focused chunks with verbose what+why messages; **never commit
 secrets or personal data** (`config*.json`, `channels*.json`, `*.csv`, `PROMPT.personal.md`
