@@ -4,6 +4,39 @@ All notable changes to Programmarr are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.2.1] — Unreleased
+
+Security fixes (#23). The problems were reported privately to upstream Programmarr by
+NateAtOrgTech and fixed there by jamesmattson; this release ports that fix and extends it to
+the Jellyfin API key.
+Upgrade promptly if port 7979 is reachable by anyone you don't fully trust, and consider
+changing your Plex token, Jellyfin API key and Tunarr password.
+
+### Security
+
+- **Saved secrets can no longer be sent to another server** (critical). Settings shows saved
+  secrets as `••••••••`, and Programmarr swapped the real secret back in even when the request
+  named a different URL, so anyone who could reach Programmarr could receive your Plex token,
+  Jellyfin API key or Tunarr password. A saved secret is now used only for the URL it was saved
+  with: changing a Plex, Jellyfin or Tunarr URL in Settings means re-typing its token, key or
+  password (Save shows an error until you do). The connection checks (**Test connections** on
+  the setup screen and the Dashboard status) send the Plex token as a header instead of in the
+  URL, and their error messages no longer repeat the URL.
+- **Other websites can no longer drive Programmarr** (high). The wildcard CORS policy is removed
+  (the web app is same-origin and never needed it), and requests that change something are
+  refused (403) when a browser says they came from another site. Scripts and `curl` are not
+  affected.
+- **Your Tunarr login is no longer sent to TMDB** (low). The channel-art lookups also hide the
+  TMDB API key (and any Plex token) in the request errors they log.
+- The login check uses a constant-time comparison, and an unreadable `config.json` now refuses
+  requests (503) instead of silently turning the login off. Config saves are atomic.
+
+### Fixed
+
+- **Export and channel art now work when Tunarr has a login** (upstream #46). `export.py` and
+  `fetch_images.py` never applied the Tunarr credentials, so the export quietly skipped its Tunarr
+  check and the art stage couldn't set icons.
+
 ## [1.2.0] — 2026-11-19
 
 The stable release of the 1.2.0 betas. The code is the same as 1.2.0-beta.3 — nothing has changed

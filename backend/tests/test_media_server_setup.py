@@ -208,7 +208,7 @@ def test_the_dashboard_checks_both_when_both_are_set_up(cfg, jellyfin, monkeypat
     cfg.write({**JF, **PLEX, "jellyfin_api_key": "GOOD"})
     monkeypatch.setattr(status_router, "load_config", lambda: cfg.read())
     monkeypatch.setattr(status_router, "probe", lambda url, tunarr=False, headers=None, who="Plex":
-                        {"ok": tunarr or "X-Plex-Token=x" in url or (headers or {}).get("X-Emby-Token") == "GOOD"})
+                        {"ok": tunarr or (headers or {}).get("X-Plex-Token") == "x" or (headers or {}).get("X-Emby-Token") == "GOOD"})
     monkeypatch.setattr(channel_engine, "get_tunarr_version", lambda url: "2026.10.1")
     out = status_router.get_status()
     assert out["servers"] == ["plex", "jellyfin"] and out["plex"]["ok"] and out["jellyfin"]["ok"]

@@ -470,6 +470,7 @@ def main():
     args = parser.parse_args()
 
     cfg = load_config()
+    channel_engine.set_tunarr_auth_from_config(cfg)
     tunarr_url = cfg["tunarr_url"].rstrip("/")
     server = scan_server(cfg, args.server)
     server_list = _get_servers(cfg, server)
