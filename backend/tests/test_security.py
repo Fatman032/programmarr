@@ -394,7 +394,103 @@ def test_every_script_that_loads_config_sets_tunarr_auth():
         assert "channel_engine.set_tunarr_auth_from_config(cfg)" in Path(mod.__file__).read_text(encoding="utf-8")
 
 
-# ── 4. config.json keeps its owner on root saves ──────────────────────────────
+# ── 4. Test connections never touches the shared Tunarr login ─────────────────
+
+def _basic(u, p):
+    return "Basic " + base64.b64encode(f"{u}:{p}".encode()).decode()
+
+
+@pytest.mark.parametrize("user, pw, expected", [
+    ("tester", "guess", _basic("tester", "guess")),
+    ("", "", None),
+])
+def test_check_tunarr_sends_only_the_callers_login(monkeypatch, user, pw, expected):
+    """The saved login sits in shared state. If another request re-applies it while a
+    test is running (simulated: every set_tunarr_auth call ends with the saved login),
+    the test must still send only the caller's login, and shared state never changes."""
+    sent = []
+
+    def _urlopen(req, timeout=None):
+        sent.append(dict(req.header_items()))
+        raise sr.urllib.error.HTTPError(req.full_url, 401, "no", {}, None)
+
+    monkeypatch.setattr(sr.urllib.request, "urlopen", _urlopen)
+    monkeypatch.setattr(channel_engine, "_TUNARR_AUTH", None)
+    channel_engine.set_tunarr_auth("u", "TUNARR-SECRET")
+    saved = channel_engine._TUNARR_AUTH
+    real_set, calls = channel_engine.set_tunarr_auth, []
+
+    def _racing_set(username="", password=""):
+        calls.append((username, password))
+        real_set("u", "TUNARR-SECRET")  # another request applied the saved login
+    monkeypatch.setattr(channel_engine, "set_tunarr_auth", _racing_set)
+
+    out = sr.check_tunarr("http://other:8000", user, pw)
+
+    assert sent[0].get("Authorization") == expected
+    assert "TUNARR-SECRET" not in json.dumps(sent) and saved not in json.dumps(sent)
+    assert calls == [] and channel_engine._TUNARR_AUTH == saved
+    assert "Tunarr requires a username and password" in out["error"]
+
+
+# ── 5. Error messages never carry the Plex token ──────────────────────────────
+
+def test_poster_error_does_not_return_the_plex_token(pr, capsys):
+    (pr._test_data_dir / "config.json").write_text(json.dumps(
+        {"plex_url": "http://127.0.0.1:9", "plex_token": "PLEX-SECRET"}))
+    with pytest.raises(HTTPException) as e:
+        pr.collection_poster("a b")  # GET /api/pipeline/collections/a%20b/poster
+    assert e.value.status_code == 502
+    assert "PLEX-SECRET" not in json.dumps(e.value.detail)
+    assert "PLEX-SECRET" not in capsys.readouterr().out
+
+
+def test_poster_sends_the_plex_token_as_a_header(pr, monkeypatch):
+    (pr._test_data_dir / "config.json").write_text(json.dumps(
+        {"plex_url": "http://plex:32400", "plex_token": "PLEX-SECRET"}))
+    seen = {}
+
+    class _Resp:
+        headers = {"Content-Type": "image/png"}
+        def read(self): return b"png"
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def _urlopen(req, timeout=None):
+        seen["url"], seen["headers"] = req.full_url, dict(req.header_items())
+        return _Resp()
+    monkeypatch.setattr(pr.urllib.request, "urlopen", _urlopen)
+    assert pr.collection_poster("123").body == b"png"
+    assert "PLEX-SECRET" not in seen["url"]
+    assert seen["headers"].get("X-plex-token") == "PLEX-SECRET"
+
+
+def test_collection_list_errors_do_not_carry_the_plex_token(pr, monkeypatch):
+    def _boom(req, timeout=None):
+        raise ValueError(f"bad url {req.full_url}")
+    monkeypatch.setattr(pr.urllib.request, "urlopen", _boom)
+    with pytest.raises(ValueError) as e:
+        pr._plex_get("http://plex:32400", "PLEX-SECRET", "/library/sections")
+    assert "PLEX-SECRET" not in str(e.value)  # the token isn't in the URL any more
+
+
+def test_redact_secrets():
+    msg = "URL can't contain control characters. '/x?X-Plex-Token=T1' api_key=K1&q=1"
+    out = channel_engine.redact_secrets(msg)
+    assert "T1" not in out and "K1" not in out and "q=1" in out
+
+
+@pytest.mark.parametrize("modname", ["channel_engine", "export", "generate_from_collections", "sync_plex"])
+def test_printed_plex_errors_hide_the_token(modname, capsys):
+    """These print to the run log, which /api/logs shows in the browser."""
+    import importlib
+    mod = importlib.import_module(modname)
+    assert mod.plex_get("http://127.0.0.1:9", "PLEX-SECRET", "/library/metadata/a b") is None
+    out = capsys.readouterr().out
+    assert "Plex" in out and "PLEX-SECRET" not in out
+
+
+# ── 6. Last round: owner kept on root saves, more redacted errors ─────────────
 
 def test_write_config_as_root_keeps_the_old_owner(client, tmp_path, monkeypatch):
     """Mocked geteuid/chown, so this runs on any OS (Windows has neither function)."""
@@ -419,3 +515,33 @@ def test_write_config_not_root_or_chown_failing_still_saves(client, tmp_path, mo
     monkeypatch.setattr(cr.os, "chown", _denied, raising=False)
     cr.write_config({"tunarr_url": "http://b"})
     assert _saved(tmp_path) == {"tunarr_url": "http://b"} and _temp_files(tmp_path) == []
+
+
+def test_icon_http_get_error_hides_secrets(monkeypatch, capsys):
+    def _boom(req, timeout=None):
+        raise ValueError(f"bad {req.full_url}")
+    monkeypatch.setattr(icon_engine.urllib.request, "urlopen", _boom)
+    assert icon_engine.http_get("https://api.themoviedb.org/3/x?api_key=TMDB-KEY") is None
+    out = capsys.readouterr().out
+    assert "Error fetching" in out and "TMDB-KEY" not in out
+
+
+def test_sync_plex_put_error_hides_the_token(monkeypatch):
+    import sync_plex
+
+    def _boom(req, timeout=None):
+        raise ValueError(f"bad {req.full_url}")
+    monkeypatch.setattr(sync_plex.urllib.request, "urlopen", _boom)
+    with pytest.raises(RuntimeError) as e:
+        sync_plex.plex_put("http://plex:32400", "PLEX-SECRET", "/livetv/dvrs/1", {"a": "1"})
+    assert "PLEX-SECRET" not in str(e.value)
+    assert e.value.__cause__ is None and e.value.__suppress_context__
+
+
+def test_sync_plex_put_http_error_still_returns_the_status(monkeypatch):
+    import sync_plex
+
+    def _nope(req, timeout=None):
+        raise sync_plex.urllib.error.HTTPError(req.full_url, 500, "x", {}, None)
+    monkeypatch.setattr(sync_plex.urllib.request, "urlopen", _nope)
+    assert sync_plex.plex_put("http://plex:32400", "T", "/p", {}) == (500, {})

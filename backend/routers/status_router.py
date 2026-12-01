@@ -85,12 +85,12 @@ def probe(url: str, tunarr: bool = False, headers: dict | None = None, who: str 
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             hint = ("Tunarr requires a username and password — set them in "
-                    "Settings -> Connections.") if tunarr else \
+                    "Settings -> Connections.") if tunarr or who == "Tunarr" else \
                    ("Jellyfin rejected the API key." if who == "Jellyfin" else "Plex rejected the token.")
             return {"ok": False, "status": e.code, "error": f"Authentication failed ({e.code}). {hint}"}
         return {"ok": False, "status": e.code, "error": f"HTTP {e.code}"}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": channel_engine.redact_secrets(e)}
 
 
 def check_tunarr(url: str, username: str = "", password: str = "") -> dict:
@@ -102,15 +102,13 @@ def check_tunarr(url: str, username: str = "", password: str = "") -> dict:
     url = (url or "").rstrip("/")
     if not url:
         return {"ok": False, "error": "No Tunarr URL given"}
-    prior = channel_engine._TUNARR_AUTH
-    try:
-        channel_engine.set_tunarr_auth(username, password)
-        result = {**probe(f"{url}/api/channels", tunarr=True), "url": url}
-    finally:
-        # Never let a connection test leave the process authenticated as
-        # whatever was being tried.
-        channel_engine._TUNARR_AUTH = prior
-    return result
+    # The header is built here from the given values; a connection test never reads
+    # or changes the app's shared Tunarr login (channel_engine._TUNARR_AUTH).
+    headers = {"Accept": "application/json", "User-Agent": "Programmarr"}
+    auth = channel_engine.tunarr_basic_auth(username, password)
+    if auth:
+        headers["Authorization"] = auth
+    return {**probe(f"{url}/api/channels", headers=headers, who="Tunarr"), "url": url}
 
 
 def jellyfin_headers(api_key: str) -> dict:

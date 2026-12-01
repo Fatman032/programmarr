@@ -43,6 +43,15 @@ SHUFFLE_MAP = {
 
 # ── HTTP helpers ───────────────────────────────────────────────────────────────
 
+_SECRET_PARAM = re.compile(r"(api_key|X-Plex-Token|X-Emby-Token)=[^&\s'\"]+", re.IGNORECASE)
+
+
+def redact_secrets(text):
+    """Hide secrets carried in a query string (Plex token, API keys) before a URL or
+    an error message that quotes one reaches a log line or a client."""
+    return _SECRET_PARAM.sub(lambda m: m.group(1) + "=***", str(text))
+
+
 def plex_get(base_url, token, path, timeout=60):
     sep = "&" if "?" in path else "?"
     url = base_url + path + sep + f"X-Plex-Token={token}"
@@ -54,7 +63,7 @@ def plex_get(base_url, token, path, timeout=60):
         print(f"  ! Plex HTTP {e.code} [{path[:60]}]")
         return None
     except Exception as e:
-        print(f"  ! Plex error [{path[:60]}]: {e}")
+        print(f"  ! Plex error [{path[:60]}]: {redact_secrets(e)}")
         return None
 
 
@@ -68,14 +77,21 @@ def plex_get(base_url, token, path, timeout=60):
 _TUNARR_AUTH = None
 
 
-def set_tunarr_auth(username="", password=""):
-    """Set (or clear, with blanks) the basic-auth credential for Tunarr calls."""
-    global _TUNARR_AUTH
+def tunarr_basic_auth(username="", password=""):
+    """The Authorization value for these Tunarr credentials, or None when both are blank.
+    Pure: touches no module state, so a connection test can build its own header."""
     if username or password:
-        raw = f"{username}:{password}".encode()
-        _TUNARR_AUTH = "Basic " + base64.b64encode(raw).decode()
-    else:
-        _TUNARR_AUTH = None
+        return "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
+    return None
+
+
+def set_tunarr_auth(username="", password=""):
+    """Set (or clear, with blanks) the basic-auth credential for Tunarr calls.
+
+    Shared by the whole process, so only ever set it to the SAVED credentials. A
+    connection test builds its own header with tunarr_basic_auth instead."""
+    global _TUNARR_AUTH
+    _TUNARR_AUTH = tunarr_basic_auth(username, password)
 
 
 def set_tunarr_auth_from_config(cfg):

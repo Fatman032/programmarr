@@ -4,6 +4,18 @@ All notable changes to Programmarr are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.2.2] — Unreleased
+
+### Security
+
+- **Test connections uses only the login typed on the screen.** It no longer changes the Tunarr
+  login the rest of Programmarr uses.
+- **Error messages and the run log no longer include the Plex token.** The collection list and
+  collection posters send the Plex token as a header, and a failed poster fetch shows a plain
+  "Could not fetch poster" with the details kept in the server log. Plex errors printed by
+  export, collections, Live TV sync and channel building hide the token, and channel-art lookups
+  hide the TMDB key in the errors they log.
+
 ## [1.2.1] — Unreleased
 
 Security fixes (#23). The problems were reported privately to upstream Programmarr by

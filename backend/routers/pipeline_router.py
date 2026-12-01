@@ -76,9 +76,10 @@ def _load_config() -> dict:
 
 
 def _plex_get(base_url: str, token: str, path: str, timeout: int = 30):
-    sep = "&" if "?" in path else "?"
-    url = f"{base_url}{path}{sep}X-Plex-Token={token}"
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    # The token travels as a header, never in the URL, so an error message that
+    # quotes the URL can't carry it to the browser.
+    req = urllib.request.Request(f"{base_url}{path}",
+                                 headers={"Accept": "application/json", "X-Plex-Token": token})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())
 
@@ -230,7 +231,7 @@ def list_libraries(server: str = ""):
         except Exception as e:
             # Was `pass` with a comment claiming the UI shows the error elsewhere; it
             # doesn't — the user just got an empty picker with no explanation.
-            errors.append(f"Could not reach Plex at {plex_url}: {e}")
+            errors.append(f"Could not reach Plex at {plex_url}: {channel_engine.redact_secrets(e)}")
 
     # ── Jellyfin libraries (BETA, via Jellyfin API, key prefixed "jellyfin:") ──
     if has_jf:
@@ -2898,7 +2899,7 @@ def list_collections():
             sections = sections_data["MediaContainer"].get("Directory", [])
         except Exception as e:
             sections = []
-            errors.append(f"Could not reach Plex: {e}")
+            errors.append(f"Could not reach Plex: {channel_engine.redact_secrets(e)}")
         seen: set[str] = set()
         for section in sections:
             try:
@@ -2946,15 +2947,19 @@ def collection_poster(collection_id: str):
     plex_token = cfg.get("plex_token", "")
     if not plex_url or not plex_token:
         raise HTTPException(400, "Plex not configured")
-    url = f"{plex_url}/library/metadata/{collection_id}/thumb?X-Plex-Token={plex_token}"
+    # The token travels as a header, and error details stay in the server log
+    # (redacted) rather than going back to the browser.
     try:
-        req = urllib.request.Request(url)
+        req = urllib.request.Request(f"{plex_url}/library/metadata/{collection_id}/thumb",
+                                     headers={"X-Plex-Token": plex_token})
         with urllib.request.urlopen(req, timeout=10) as r:
             content = r.read()
             content_type = r.headers.get("Content-Type", "image/jpeg")
         return Response(content=content, media_type=content_type)
     except Exception as e:
-        raise HTTPException(502, f"Could not fetch poster: {e}")
+        print(f"Could not fetch Plex poster {collection_id!r}: {channel_engine.redact_secrets(e)}",
+              flush=True)
+        raise HTTPException(502, "Could not fetch poster")
 
 
 @router.post("/pipeline/collections/apply")

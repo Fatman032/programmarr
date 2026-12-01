@@ -38,12 +38,9 @@ def normalize_title(s):
 
 # ── HTTP ───────────────────────────────────────────────────────────────────────
 
-_SECRET_PARAM = re.compile(r"(api_key|X-Plex-Token)=[^&\s]+", re.IGNORECASE)
-
-
 def redact_url(url):
     """Hide secrets carried in a query string before the URL reaches a log line."""
-    return _SECRET_PARAM.sub(r"\1=***", url)
+    return channel_engine.redact_secrets(url)
 
 
 def http_get(url, timeout=15, tunarr=False):
@@ -60,7 +57,7 @@ def http_get(url, timeout=15, tunarr=False):
         print(f"  ! HTTP {e.code}: {redact_url(url)}")
         return None
     except Exception as e:
-        print(f"  ! Error fetching {redact_url(url)}: {e}")
+        print(f"  ! Error fetching {redact_url(url)}: {channel_engine.redact_secrets(e)}")
         return None
 
 

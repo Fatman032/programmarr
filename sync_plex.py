@@ -51,7 +51,7 @@ def plex_get(plex_url, token, path):
             return None
         raise
     except Exception as e:
-        print(f"  ! Plex GET {path}: {e}")
+        print(f"  ! Plex GET {path}: {channel_engine.redact_secrets(e)}")
         return None
 
 
@@ -67,6 +67,10 @@ def plex_put(plex_url, token, path, data):
             return r.status, json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as e:
         return e.code, {}
+    except Exception as e:
+        # Still stops the sync as before, but the message can't carry the token
+        # from the URL into the run log (`from None` drops the original error).
+        raise RuntimeError(f"Plex PUT {path}: {channel_engine.redact_secrets(e)}") from None
 
 
 def tunarr_get(tunarr_url, path):

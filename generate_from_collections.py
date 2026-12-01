@@ -22,6 +22,8 @@ import sys
 import urllib.error
 import urllib.request
 
+import channel_engine
+
 CONFIG_FILE = "config.json"
 DEFAULT_CHANNELS_FILE = "channels.json"
 DEFAULT_BASE = 80
@@ -56,7 +58,7 @@ def plex_get(base_url, token, path, timeout=30):
         print(f"  ! Plex HTTP {e.code} [{path[:60]}]")
         return None
     except Exception as e:
-        print(f"  ! Plex error [{path[:60]}]: {e}")
+        print(f"  ! Plex error [{path[:60]}]: {channel_engine.redact_secrets(e)}")
         return None
 
 
