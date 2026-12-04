@@ -1,11 +1,30 @@
 const BASE = '/api';
 
+// A readable message for a failed response: FastAPI's string `detail`, the
+// `msg` parts of a 422's `detail` list, else the body text, else `HTTP nnn`.
+export async function errorMessage(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '');
+  try {
+    const detail = JSON.parse(text)?.detail;
+    if (typeof detail === 'string' && detail.trim()) return detail;
+    if (Array.isArray(detail)) {
+      const msgs = detail
+        .map((d) => (d && typeof d.msg === 'string' ? d.msg : ''))
+        .filter(Boolean);
+      if (msgs.length) return msgs.join('; ');
+    }
+  } catch {
+    // not JSON — fall through to the raw text
+  }
+  return text.trim() || `HTTP ${res.status}`;
+}
+
 async function req<T>(path: string, opts?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     headers: { 'Content-Type': 'application/json', ...opts?.headers },
     ...opts,
   });
-  if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
@@ -490,7 +509,7 @@ export async function streamPipeline(
     fetchOpts.headers = { 'Content-Type': 'application/json' };
   }
   const res = await fetch(url, fetchOpts);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(await errorMessage(res));
   if (!res.body) throw new Error('No body');
 
   const reader = res.body.getReader();

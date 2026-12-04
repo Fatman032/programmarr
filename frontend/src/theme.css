@@ -23,3 +23,8 @@
   --surface-sunken: var(--mantine-color-dark-6);
   --border-subtle: var(--mantine-color-dark-4);
 }
+
+/* Scrolls (and stays synced) but draws no scrollbar — e.g. the guide's time row,
+ * which follows the programme grid's own scrollbar. Firefox uses scrollbar-width. */
+.hide-scrollbar { scrollbar-width: none; }
+.hide-scrollbar::-webkit-scrollbar { display: none; }

@@ -90,7 +90,7 @@ async def auth_middleware(request: Request, call_next):
 
     config_path = DATA_DIR / "config.json"
     try:
-        with open(config_path) as f:
+        with open(config_path, encoding="utf-8") as f:
             config = json.load(f)
     except FileNotFoundError:
         config = {}  # first run: no config yet, so no auth configured
@@ -138,7 +138,7 @@ def spa_index_response() -> HTMLResponse:
     Without it an update shows the old screen until Ctrl+F5. The hashed /assets files
     can still cache, because a new build gives them new names."""
     return HTMLResponse(
-        content=(STATIC_DIR / "index.html").read_text(),
+        content=(STATIC_DIR / "index.html").read_text(encoding="utf-8"),
         headers={"Cache-Control": "no-cache"},
     )
 

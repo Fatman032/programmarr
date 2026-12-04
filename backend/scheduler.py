@@ -67,7 +67,7 @@ DEFAULT_INTERVAL_HOURS = 12
 
 def _load_config() -> dict:
     try:
-        with open(DATA_DIR / "config.json") as f:
+        with open(DATA_DIR / "config.json", encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
@@ -96,7 +96,7 @@ def _live_channels(channels: list) -> list:
 
 def _load_state() -> dict:
     try:
-        with open(DATA_DIR / STATE_FILE) as f:
+        with open(DATA_DIR / STATE_FILE, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
@@ -105,7 +105,7 @@ def _load_state() -> dict:
 def _save_state(state: dict) -> None:
     try:
         tmp = DATA_DIR / (STATE_FILE + ".tmp")
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(state, f, indent=2)
         tmp.replace(DATA_DIR / STATE_FILE)  # atomic swap — no torn reads
     except Exception:
@@ -114,7 +114,7 @@ def _save_state(state: dict) -> None:
 
 def _load_applied(data_dir=None) -> dict:
     try:
-        with open(Path(data_dir or DATA_DIR) / APPLIED_FILE) as f:
+        with open(Path(data_dir or DATA_DIR) / APPLIED_FILE, encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
     except Exception:
@@ -129,7 +129,7 @@ def _write_applied(updates: dict, data_dir=None) -> None:
         current = _load_applied(folder)
         current.update({str(k): sorted(v) for k, v in updates.items()})
         tmp = folder / (APPLIED_FILE + ".tmp")
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(current, f)
         tmp.replace(folder / APPLIED_FILE)  # atomic swap — no torn reads
     except Exception:

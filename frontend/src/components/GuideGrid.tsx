@@ -130,7 +130,8 @@ export function GuideGrid({
         {/* Time labels — mirrors the scrollable content area */}
         <Box
           ref={scrollRef}
-          style={{ flex: 1, overflowX: 'auto', overflowY: 'hidden' }}
+          className="hide-scrollbar"
+          style={{ flex: 1, overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none' }}
         >
           <Box style={{ position: 'relative', width: contentWidth, height: HEADER_HEIGHT, background: 'var(--surface-panel)', borderBottom: '1px solid var(--border-subtle)' }}>
             {timeLabels.map(({ label, left }) => (

@@ -31,7 +31,7 @@ router = APIRouter()
 
 def _load_config() -> dict:
     try:
-        with open(DATA_DIR / "config.json") as f:
+        with open(DATA_DIR / "config.json", encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}

@@ -515,6 +515,7 @@ Live rules and collections stay. Nothing is saved until you click Save and Apply
             label="Name"
             value={name}
             onChange={(e) => setName(e.currentTarget.value)}
+            error={name.trim() ? undefined : 'A channel needs a name'}
           />
         </Group>
 
@@ -849,7 +850,8 @@ Live rules and collections stay. Nothing is saved until you click Save and Apply
 
         <Group justify="flex-end">
           <Button variant="subtle" color="gray" onClick={onClose}>Cancel</Button>
-          <Button color="orange" onClick={saveAndApply} loading={saving}>Save and Apply</Button>
+          <Button color="orange" onClick={saveAndApply} loading={saving}
+            disabled={!name.trim()}>Save and Apply</Button>
         </Group>
       </Stack>
     </Modal>

@@ -4,6 +4,32 @@ All notable changes to Programmarr are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.2.4] — unreleased
+
+### Fixed
+
+- **The Dashboard guide has one scrollbar** (#25). The row of times above the guide drew its own
+  horizontal scrollbar, so the guide showed two. The time row still scrolls along with the guide,
+  but only the guide's own scrollbar is shown.
+
+- **Error messages are plain text** (#14). A red error pop-up showed the server's raw reply, like
+  `{"detail":"A channel needs a name"}`. It now shows just the message. Errors when starting a
+  deploy or other streamed step now say what went wrong instead of only an HTTP code.
+
+- **The channel editor warns about a blank name** (#10). The Name field now says "A channel needs a
+  name" while it's empty, and Save and Apply stays greyed out until it's filled.
+
+- **Names with accents save correctly on Windows** (#12). Programmarr read some of its files
+  (channels.json, config.json, the live-channel state files) in Windows' own text encoding instead
+  of UTF-8, so saving a channel in the editor could turn "Café" into "CafÃ©". Every text file is
+  now read and written as UTF-8. Docker installs were not affected.
+
+- **The Add box follows a changed Tunarr** (#20). After changing the Tunarr address in Settings,
+  the channel editor's Add box kept showing the old Tunarr's library for up to five minutes. It now
+  reads the new Tunarr straight away. The rule pick-lists (genres, studios and so on) do the same
+  when the Plex or Jellyfin address changes. Repeat lookups on the same server still reuse the
+  last read, so Tunarr isn't read any more often than before.
+
 ## [1.2.3] — 2026-12-04
 
 ### Fixed

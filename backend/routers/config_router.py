@@ -83,7 +83,7 @@ def _path() -> Path:
 def _umask() -> int:
     """The process umask, read without changing it (os.umask() would race other threads)."""
     try:
-        for line in Path("/proc/self/status").read_text().splitlines():
+        for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
             if line.startswith("Umask:"):
                 return int(line.split()[1], 8)
     except Exception:
@@ -110,7 +110,7 @@ def write_config(cfg: dict, path: Path | None = None) -> None:
         mode = 0o666 & ~_umask()
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=4)
         os.chmod(tmp, mode)
         if old is not None and hasattr(os, "geteuid") and os.geteuid() == 0:
@@ -136,7 +136,7 @@ def write_config(cfg: dict, path: Path | None = None) -> None:
 
 def load_config() -> dict:
     try:
-        with open(_path()) as f:
+        with open(_path(), encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}

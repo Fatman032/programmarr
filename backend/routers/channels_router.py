@@ -31,7 +31,7 @@ def _path() -> Path:
 
 def _load_config() -> dict:
     try:
-        with open(DATA_DIR / "config.json") as f:
+        with open(DATA_DIR / "config.json", encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
@@ -39,7 +39,7 @@ def _load_config() -> dict:
 
 def load() -> dict:
     try:
-        with open(_path()) as f:
+        with open(_path(), encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, list):
             return {"channels": data, "orphaned": [], "suggested_channels": []}
@@ -52,7 +52,7 @@ def load() -> dict:
 
 def save(data: dict):
     channel_tags.tag(data, _load_config())   # a new channel remembers its server
-    with open(_path(), "w") as f:
+    with open(_path(), "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
 
 
@@ -296,7 +296,9 @@ async def channel_icon(number: int, body: dict):
 # ran Tunarr out of memory. So one read serves the Add box, the editor's check, the channel list's
 # checks AND Save and Apply for a few minutes, and a read covers only the servers it's for.
 _INDEX_TTL_SECONDS = 300
-_index_cache = {}   # frozenset of servers -> {"at": monotonic time, "index": (movie_map, show_map, id_index)}
+# (tunarr_url, frozenset of servers) -> {"at": monotonic time, "index": (movie_map, show_map, id_index)}.
+# Keyed by the Tunarr URL so a Tunarr changed in Settings is read fresh, not served the old library.
+_index_cache = {}
 _index_lock = threading.Lock()
 
 
@@ -308,23 +310,28 @@ def _saved_channel_servers():
 
 def _cached_library(tunarr_url, refresh=False, servers=None):
     """(movie_map, show_map, id_index) for `servers` (default: the servers the saved channels use),
-    read at most once every few minutes. A fresh read that covers more servers serves too."""
+    read at most once every few minutes. A fresh read of the same Tunarr that covers more servers
+    serves too; a read of a different Tunarr never does."""
     want = frozenset(servers or _saved_channel_servers() or ())
+    url = (tunarr_url or "").rstrip("/")
     with _index_lock:
         now = time.monotonic()
         if not refresh:
-            for key, entry in _index_cache.items():
-                if want <= key and now - entry["at"] <= _INDEX_TTL_SECONDS:
+            for (key_url, key_servers), entry in _index_cache.items():
+                if key_url == url and want <= key_servers and now - entry["at"] <= _INDEX_TTL_SECONDS:
                     return entry["index"]
         index = channel_engine.build_library_index_with_ids(tunarr_url, set(want) or None)
-        _index_cache[want] = {"at": time.monotonic(), "index": index}
+        for key in [k for k in _index_cache if k[0] != url]:
+            del _index_cache[key]   # an old Tunarr's library is never served again
+        _index_cache[(url, want)] = {"at": time.monotonic(), "index": index}
         return index
 
 
 # The rule pick-lists read Plex's whole listing; keep it a few minutes so opening the Add
-# box repeatedly doesn't refetch it. (Applying a channel always reads Plex fresh.)
+# box repeatedly doesn't refetch it. (Applying a channel always reads Plex fresh.) "key" is the
+# (Plex URL, Jellyfin URL) it was read from, so a server changed in Settings is read fresh.
 _VALUES_TTL_SECONDS = 300
-_values_cache = {"at": 0.0, "plex": {}}
+_values_cache = {"at": 0.0, "plex": {}, "key": None}
 _values_lock = threading.Lock()
 
 
@@ -346,11 +353,13 @@ async def library_rule_values(rule: str, kind: str = "movie", refresh: bool = Fa
     if server is None:
         raise HTTPException(502, "No Plex or Jellyfin server is set up")
     name = "Plex" if server == "plex" else "Jellyfin"
+    servers_key = (plex_url, (cfg.get("jellyfin_url") or "").rstrip("/"))
 
     def _do():
         with _values_lock:
-            if refresh or time.monotonic() - _values_cache["at"] > _VALUES_TTL_SECONDS:
-                _values_cache.update(at=time.monotonic(), plex={})
+            if (refresh or _values_cache.get("key") != servers_key
+                    or time.monotonic() - _values_cache["at"] > _VALUES_TTL_SECONDS):
+                _values_cache.update(at=time.monotonic(), plex={}, key=servers_key)
             return channel_engine.rule_values(rule, kind, plex_url, plex_token, [], _values_cache["plex"], server=server)
 
     values = await asyncio.to_thread(_do)

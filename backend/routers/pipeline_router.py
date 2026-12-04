@@ -69,7 +69,7 @@ _wikidata_scan_state: dict = {
 
 def _load_config() -> dict:
     try:
-        with open(DATA_DIR / "config.json") as f:
+        with open(DATA_DIR / "config.json", encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
@@ -348,7 +348,7 @@ def csv_info():
     summary_p = DATA_DIR / "export_summary.json"
     if summary_p.exists():
         try:
-            with open(summary_p) as f:
+            with open(summary_p, encoding="utf-8") as f:
                 s = json.load(f)
                 result["skipped_movies"] = s.get("skipped_movies", 0)
                 result["skipped_shows"] = s.get("skipped_shows", 0)
