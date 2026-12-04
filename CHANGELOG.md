@@ -39,6 +39,9 @@ All notable changes to Programmarr are documented here. This project follows
   update banner compares, now matches the release. 1.2.1 and 1.2.2 still called themselves 1.2.0,
   and the frontend lock file said 0.7.0.
 
+- **The image installs the exact package versions it was tested with**, so a new release of a
+  library can't break it. One did: every page failed to load.
+
 ### Changed
 
 - **Programmarr makes a custom show for each movie or mixed channel**, named "<channel> Movies"

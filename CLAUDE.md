@@ -74,7 +74,7 @@ check before shipping. Always run the parity loop before a release.
 **One-time setup (Linux/WSL — fresh machine):**
 ```bash
 # Python venv (requires python3-venv: sudo apt install python3.14-venv)
-python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
+python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt -c backend/constraints.txt
 # Frontend — must reinstall on Linux even if node_modules exists from Windows
 # (Windows-built native binaries don't work cross-platform)
 cd frontend && npm install && cd ..
@@ -104,9 +104,11 @@ inside the image (`npm run build` during `docker build`); **never commit files u
 
 **Tests:**
 ```powershell
-pip install -r backend/requirements-dev.txt   # one-time (pytest; dev-only, not in the image)
+pip install -r backend/requirements-dev.txt -c backend/constraints.txt   # one-time (pytest; dev-only, not in the image)
 pytest                                         # reads pytest.ini -> backend/tests
 ```
+**Package versions are pinned** in `backend/constraints.txt` (the Dockerfile and CI install with
+`-c` it); `requirements.txt` lists only the direct deps. Bump a pin deliberately: tests, then build and check the image.
 Each test seeds a temp `DATA_DIR` with a synthetic `library.csv` (the `seed` fixture in
 `conftest.py`) — nothing touches a real Plex/Tunarr. Covers `library_facets`, `compose_channels`,
 `validate(append=True)`, `discover_prompt`, and `generate_no_ai`.

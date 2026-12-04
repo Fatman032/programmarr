@@ -1,0 +1,34 @@
+# Exact versions of every runtime package, used as pip constraints:
+#   pip install -r backend/requirements.txt -c backend/constraints.txt
+# These are the versions the Docker image is built and tested with (taken from the
+# working 1.2.2 image's `pip freeze`). requirements.txt stays the plain list of direct
+# dependencies; this file only pins versions and never installs anything by itself.
+#
+# Why: with only minimum versions, every build pulled the newest packages, and in
+# Dec 2026 an unpinned release (opentelemetry-api 1.46.0) made every request return 500.
+#
+# Update deliberately: bump a version here, run the tests, then build the image and
+# check it works before shipping.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
+fastapi==0.165.1
+h11==0.16.0
+httptools==0.9.0
+idna==3.21
+opentelemetry-api==1.45.3
+packaging==26.4
+pillow==13.0.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+python-dotenv==1.2.4
+python-multipart==0.0.34
+PyYAML==6.0.4
+starlette==1.10.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+uvicorn==0.55.0
+uvloop==0.23.0
+watchfiles==1.3.0
+websockets==17.4
