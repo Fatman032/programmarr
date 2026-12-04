@@ -33,12 +33,32 @@ All notable changes to Programmarr are documented here. This project follows
 - **The update banner checks this fork's releases** (part of #13). It was checking the original
   project's releases, so it never offered this fork's updates.
 
+- **Saving in the channel editor keeps a pinned icon** (#4). Save dropped the icon picked with the
+  editor's icon control, so the next art pass could replace it. It now stays until you change it
+  there or click "Reset to automatic".
+
+- **The bulk channel save remembers renames** (#9). `PUT /api/channels` now tracks a renamed
+  channel's old name the way the editor's Save does, so Save and Apply can still find it in
+  Tunarr. A blank channel name is refused. Nothing in the app uses this route today.
+
+- **The Channels page's trash button says what it does** (#17). It's now "Stop managing": it
+  removes the channel from Programmarr only, and the channel keeps playing in Tunarr and Plex
+  (shown as "Not managed by Programmarr"). The confirm explains that to delete it from Tunarr
+  instead, you click Cancel, then untick it in the Planner and run Build Channels; once it's no
+  longer managed, it can only be deleted in Tunarr itself. If the Planner still has it ticked,
+  the next Build Channels will try to make a second copy.
+
 ### Changed
 
 - **`docker-compose.yml` pulls `ghcr.io/fatman032/programmarr:latest`.** README, the CLI guide,
   the issue-form links and the Wikidata User-Agent now point at this fork too. The CLI guide no
   longer says the scripts need nothing beyond Python itself: install
   `backend/requirements.txt` first (Pillow draws the channel badges).
+- **An existing channel's number can't be changed**, in the channel editor or through
+  `PUT /api/channels/{number}` (#3). The editor let you type a new number for a channel that
+  already exists, which put Programmarr's record out of step with Tunarr and the Plex guide. The
+  number now shows read-only, and the save ignores any other number. Only a new channel asks for
+  a number.
 - Internal: the GitHub Actions workflows moved to the Node 24 versions of their actions.
 
 ### Notes

@@ -269,9 +269,11 @@ can leave it ahead of Tunarr until Apply or a deploy. Two rules:
    - `POST /api/channels/{number}/apply` — saves one entry and immediately patches Tunarr in
      place; they are always written together.
    - Channels-editor record edits that don't touch Tunarr (`channels_router.save`):
-     `PUT /api/channels/{number}` (Save — a rename waits for Apply via `tunarr_name`),
-     `PUT /api/channels` (whole file), `DELETE /api/channels/{number}` (stops managing; the
-     Tunarr channel stays).
+     `PUT /api/channels/{number}` (Save — a rename waits for Apply via `tunarr_name`; the
+     URL's number always wins, since an existing channel keeps its number (owner rule 12), and
+     a missing `server`/`icon` keeps the old one), `PUT /api/channels` (whole file; renames
+     tracked per number like Save), `DELETE /api/channels/{number}` (the Channels-page
+     "Stop managing" button; the Tunarr channel stays and shows as an orphan).
    - `POST /api/channels/{number}/icon` — under `deploy_lock`, sets or clears the channel's
      Tunarr icon (uploading a badge if needed), then writes or removes the `icon` pin.
    - Startup server tagging (`channel_tags.tag_files`, from `main.py`) — adds a missing
@@ -325,7 +327,8 @@ the basis for future era-matched pooling (90s ads → 90s channel; see `docs/ide
 on Apply, so until then the entry carries `"tunarr_name"`: a list of every name Tunarr might
 still have since its last confirmed one (a timed-out rename may have landed), newest last
 (no cap); an older string value reads as a one-item list. Set by
-`PUT /api/channels/{number}` (`channel_engine.note_rename`; a blank name is refused with 400);
+`PUT /api/channels/{number}` and, per number, by `PUT /api/channels` (`channel_engine.note_rename`;
+a blank name is refused with 400);
 cleared by Apply, or by a Build Channels update, once Tunarr confirms the entry's `name` (set
 to just the applied name if another Save renamed it meanwhile). The name-match guard (see Live
 Channels) accepts any of those names or `name` (`channel_engine.guard_names`), and still
@@ -333,9 +336,9 @@ refuses a name the record never had.
 
 **Icon pin (optional).** A channel may carry `"icon": {"mode": "badge"|"tmdb"|"custom",
 "url": "…", "pinned": true}` — written only by `POST /api/channels/{number}/icon` (the
-Channels-editor icon control). `fetch_images.py` skips pinned channels and never writes
-this field; removing it (the editor's "Reset to automatic") returns the channel to the
-automatic art pass.
+Channels-editor icon control); an editor Save without `icon` keeps it. `fetch_images.py`
+skips pinned channels and never writes this field; removing it (the editor's "Reset to
+automatic") returns the channel to the automatic art pass.
 
 **Playback structure (optional).** `"playback": {"structure": "interleaved"|"timeline"|"list"|"airdate",
 "episodes_per_block": 4}` controls cross-media scheduling: *interleaved* keeps movies in

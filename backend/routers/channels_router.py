@@ -69,6 +69,19 @@ def get_channels():
 
 @router.put("/channels")
 def replace_channels(data: dict):
+    # Same rename tracking as a one-channel Save: an entry pairs with the old entry of its
+    # number, so Apply's name-match guard still accepts the name Tunarr has. A new number
+    # has nothing to pair with, so it gets no tracking.
+    entries = data.get("channels") if isinstance(data, dict) else None
+    if isinstance(entries, list):
+        for ch in entries:
+            if isinstance(ch, dict) and (not isinstance(ch.get("name"), str) or not ch["name"].strip()):
+                raise HTTPException(400, "A channel needs a name")
+        old_by_number = {ch.get("number"): ch for ch in load().get("channels", []) if isinstance(ch, dict)}
+        for ch in entries:
+            old = old_by_number.get(ch.get("number")) if isinstance(ch, dict) else None
+            if old is not None:
+                channel_engine.note_rename(old, ch)
     save(data)
     return {"ok": True}
 
@@ -89,9 +102,16 @@ def update_channel(number: int, channel: dict):
     data = load()
     for i, ch in enumerate(data.get("channels", [])):
         if ch.get("number") == number:
+            # An existing channel keeps its number: renumbering would put the record out of step
+            # with Tunarr and the Plex DVR guide. The URL names the channel; a number in the body
+            # is ignored.
+            channel["number"] = number
             # A channel keeps the server it was made for — an edit that doesn't say never resets it.
             if channel.get("server") not in channel_engine.SERVERS and ch.get("server") in channel_engine.SERVERS:
                 channel["server"] = ch["server"]
+            # A pinned icon stays unless the edit sends one; clearing it is POST /icon mode "clear".
+            if channel.get("icon") is None and ch.get("icon") is not None:
+                channel["icon"] = ch["icon"]
             # A rename reaches Tunarr only on Apply — remember the name Tunarr has until then.
             channel_engine.note_rename(ch, channel)
             data["channels"][i] = channel
@@ -102,6 +122,8 @@ def update_channel(number: int, channel: dict):
 
 @router.delete("/channels/{number}")
 def delete_channel(number: int):
+    """Stop managing a channel: drop its channels.json entry only. The Tunarr channel keeps
+    playing and shows as "Not managed by Programmarr"."""
     data = load()
     before = len(data.get("channels", []))
     data["channels"] = [ch for ch in data.get("channels", []) if ch.get("number") != number]

@@ -21,10 +21,10 @@ change; don't restate it back into `CLAUDE.md`.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/channels` | Full `channels.json`: `{channels, orphaned, suggested_channels}` |
-| PUT | `/api/channels` | Overwrite entire `channels.json` |
+| PUT | `/api/channels` | Overwrite entire `channels.json`. Each entry is paired with the old entry of the same number and a rename is tracked in `tunarr_name` (like the one-channel PUT); an entry with a new number gets no tracking. 400 if any name is blank. That's all it adds: it does **not** apply the one-channel PUT's number lock or keep an old `server`/`icon` — the body is written as sent |
 | GET | `/api/channels/{number}` | Single channel by number; 404 if not found |
-| PUT | `/api/channels/{number}` | In-place update of one channel; 404 if not found, 400 if the name is blank |
-| DELETE | `/api/channels/{number}` | Remove one channel; 404 if not found |
+| PUT | `/api/channels/{number}` | In-place update of one channel; 404 if not found, 400 if the name is blank. The number in the URL is kept: a different `number` in the body is ignored (an existing channel can't be renumbered). Keeps the old `server` and pinned `icon` when the body doesn't send them; unpin with `POST …/icon` mode `clear`. A rename is tracked in `tunarr_name` until Apply |
+| DELETE | `/api/channels/{number}` | **Stop managing** one channel: removes its `channels.json` entry only. The Tunarr channel keeps playing and shows as "Not managed by Programmarr". 404 if not found |
 | POST | `/api/channels/{number}/apply` | **Save-and-Apply**: push one channel to Tunarr **in place** (preserves Tunarr id/Plex mapping). The channel must already exist in Tunarr and in `channels.json`. Acquires `deploy_lock` to avoid racing the scheduler. Returns `{ok,number,program_count}`; 404 if not in `channels.json`, 400 if Tunarr not configured, 409 on engine error — including Tunarr refusing the new programming (never reported as ok). A movie or mixed channel's movies go in its "<channel> Movies" Tunarr custom show, created or refreshed here and renamed with the channel. |
 | POST | `/api/channels/{number}/icon` | Set/pin the channel's Tunarr icon. Body `{"mode": "badge"\|"tmdb"\|"custom"\|"clear", "url"?}`. badge/tmdb/custom pin the choice in channels.json (skipped by automatic art passes); clear resets to the Tunarr default and unpins. 409 if the channel isn't deployed or no verified TMDB logo exists. |
 | GET | `/api/library/titles` | Titles from `library.csv` (for autocomplete) |

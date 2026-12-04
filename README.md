@@ -172,7 +172,7 @@ services:
     </td>
     <td width="50%" valign="top">
       <img src="docs/channels.png" alt="Channels list showing 27 managed channels with channel numbers and edit controls" width="100%" />
-      <p align="center"><em>Channels — browse, edit, and delete all managed channels; click any row to open the editor</em></p>
+      <p align="center"><em>Channels — browse and edit all managed channels (or stop managing one); click any row to open the editor</em></p>
     </td>
   </tr>
   <tr>

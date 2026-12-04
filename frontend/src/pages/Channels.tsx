@@ -233,7 +233,6 @@ function ChannelModal({
   onSaved: () => void;
 }) {
   const [name, setName] = useState('');
-  const [number, setNumber] = useState('');
   const [shuffle, setShuffle] = useState<string>('shuffle');
   const [content, setContent] = useState<ContentRow[]>([]);
   const [newItem, setNewItem] = useState('');
@@ -282,7 +281,6 @@ function ChannelModal({
   useEffect(() => {
     if (!channel) return;
     setName(channel.name);
-    setNumber(String(channel.number));
     setShuffle(channel.shuffle || 'shuffle');
     setLive(!!channel.live);
     setBuilding(false);
@@ -428,7 +426,9 @@ Live rules and collections stay. Nothing is saved until you click Save and Apply
       });
     }
     franchiseRefs.forEach((ref) => rawContent.push(ref));
-    const payload: any = { number: Number(number), name, shuffle, content: rawContent, server: chServer };
+    // An existing channel keeps its number (the backend ignores any other). No `icon` here:
+    // the backend keeps a pinned one; the icon control changes it.
+    const payload: any = { number: channel!.number, name, shuffle, content: rawContent, server: chServer };
     if (live) payload.live = true;
     const commercials = commEnabled ? buildCommercials(commListIds, fillerLists, Number(commPad)) : undefined;
     if (commercials) payload.commercials = commercials;
@@ -508,8 +508,8 @@ Live rules and collections stay. Nothing is saved until you click Save and Apply
         <Group grow>
           <TextInput
             label="Channel number"
-            value={number}
-            onChange={(e) => setNumber(e.currentTarget.value)}
+            value={String(channel?.number ?? '')}
+            readOnly
           />
           <TextInput
             label="Name"
@@ -879,7 +879,11 @@ function ChannelRow({
   const [deleting, setDeleting] = useState(false);
 
   async function del() {
-    if (!confirm(`Delete channel #${channel.number} "${channel.name}"?`)) return;
+    if (!confirm(`Stop managing channel #${channel.number} "${channel.name}"?
+
+This only removes it from Programmarr. The channel keeps playing in Tunarr and Plex, and will show here as "Not managed by Programmarr".
+
+To delete it from Tunarr instead, click Cancel, then untick it in the Planner and run Build Channels. After this, it can only be deleted in Tunarr itself. If the Planner still has it ticked, the next Build Channels will try to make a second copy of it.`)) return;
     setDeleting(true);
     try {
       await api.deleteChannel(channel.number);
@@ -960,7 +964,7 @@ function ChannelRow({
               <IconEdit size={16} />
             </ActionIcon>
           </Tooltip>
-          <Tooltip label="Delete from channels.json">
+          <Tooltip label="Stop managing">
             <ActionIcon variant="subtle" color="red" onClick={del} loading={deleting}>
               <IconTrash size={16} />
             </ActionIcon>
