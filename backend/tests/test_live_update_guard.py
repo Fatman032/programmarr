@@ -27,7 +27,7 @@ RESOLVED = [{"type": "Movie", "programs": [{"id": "p1"}]}]
 
 
 @pytest.fixture
-def fake_tunarr(monkeypatch):
+def fake_tunarr(monkeypatch, movie_shows):
     """Stub the Tunarr HTTP boundary. Returns a recorder you can configure/inspect.
 
     - set .channels to the channel list GET /api/channels returns.

@@ -248,15 +248,19 @@ It ships **off**. Turn it on in **Settings → Live Channels**, flip the **"Auto
 
 ## Backups
 
-Before Programmarr deletes any Tunarr channel, it writes a compressed snapshot of everything
-it's about to remove — each channel plus its full programming — to your data directory:
+Before Programmarr deletes any Tunarr channel (Nuke, or a channel removed in Build Channels), it
+writes a compressed snapshot of everything it's about to remove — each channel plus its full
+programming and the custom shows it plays (a movie channel's "<channel> Movies" list) — to your
+data directory:
 
 ```
-data/tunarr_backup_20260819T195358Z.json.gz
+data/tunarr_backup_20260819T195358Z.json.gz            (Nuke)
+data/tunarr_backup_surgical_20260819T201002Z.json.gz   (Build Channels)
 ```
 
-On a 156-channel server that's about 12 MB and takes ~20 seconds. The **3 most recent** are
-kept; older ones are removed automatically. Probe/dry runs never write one.
+On a 156-channel server that's about 12 MB and takes ~20 seconds. The **3 most recent of each
+kind** are kept; older ones are removed automatically, so a few small Build Channels deletes
+never push out your last Nuke backup. Probe/dry runs never write one.
 
 **This is a safety net, not a feature** — there's no restore button yet. If you need to go
 back, the file is plain JSON once unzipped, containing everything Tunarr's API needs:
@@ -265,8 +269,9 @@ back, the file is plain JSON once unzipped, containing everything Tunarr's API n
 gunzip -c data/tunarr_backup_20260819T195358Z.json.gz > lineup.json
 ```
 
-Each entry has the original `channel` object (including its Tunarr `id`) and the raw
-`programming` payload. If you ever need to recover a lineup, open an
+Each entry has the original `channel` object (including its Tunarr `id`), the raw
+`programming` payload and, when the channel plays custom shows, `custom_shows` (each show and
+its program list). If you ever need to recover a lineup, open an
 [issue](https://github.com/AlpineArchitecture/programmarr/issues) with that file's structure
 and I'll help — and if it happens to anyone, a proper restore command moves to the top of the list.
 

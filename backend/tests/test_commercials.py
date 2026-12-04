@@ -153,7 +153,7 @@ def test_a_change_tunarr_refuses_is_an_error(tunarr):
 # ── Apply and the auto-update do it ─────────────────────────────────────────────────
 
 @pytest.fixture
-def in_place(monkeypatch, tunarr):
+def in_place(monkeypatch, tunarr, movie_shows):
     """update_channel_in_place with its schedule step stubbed, on top of the stand-in Tunarr."""
     monkeypatch.setattr(channel_engine, "find_channel_by_number",
                         lambda url, n: {"id": "tid", "number": n, "name": "Test"})

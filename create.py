@@ -28,15 +28,16 @@ from channel_engine import (
     SHUFFLE_MAP,
     api,
     build_library_index_with_ids,
-    build_schedule,
     channel_server,
     commercial_settings,
+    delete_channel,
     filler_collection,
     get_plex_sections,
     get_transcode_config,
     load_franchise_index,
+    program_channel,
+    read_channel_schedule,
     resolve_content,
-    set_programming,
 )
 
 CONFIG_FILE = "config.json"
@@ -61,17 +62,28 @@ def load_config():
 # 1.5 GB in a user's data directory, so backups are gzipped (10x, ~1.4s) and we
 # keep fewer of them. 3 x ~15 MB is a safety net; 10 x 151 MB is a disk problem.
 BACKUP_KEEP = 3
-BACKUP_GLOB = "tunarr_backup_*.json.gz"
+# Two kinds, each keeping its own last BACKUP_KEEP, so a run of small Build Channels deletes
+# never rotates a Nuke backup out (and vice versa). Nuke files are
+# tunarr_backup_<timestamp>.json.gz; Build Channels files tunarr_backup_surgical_<timestamp>.json.gz.
+# Each glob matches only its own kind: Nuke's needs the digit right after the prefix.
+BACKUP_PREFIX = {"nuke": "tunarr_backup_", "surgical": "tunarr_backup_surgical_"}
+BACKUP_GLOB = {"nuke": "tunarr_backup_[0-9]*.json.gz", "surgical": "tunarr_backup_surgical_*.json.gz"}
 
 
-def backup_channels(tunarr_url, channels):
+def backup_channels(tunarr_url, channels, directory=".", kind="nuke"):
     """Dump channels + their raw programming to a timestamped file before deleting.
 
     This is the only safety net for an irreversible wipe: a user who points
     Programmarr at a Tunarr with a hand-built lineup and hits Deploy would
     otherwise lose it with no way back. We store the raw
     /api/channels/{id}/programming payload (not just program ids) so the file is
-    actually enough to rebuild from.
+    actually enough to rebuild from, plus every custom show the channel's schedule
+    plays (its details and program list) — a movie channel's movies live in one, and
+    deleting the channel deletes its own.
+
+    `directory` is where the file goes (create.py runs in the data dir; the Build
+    Channels delete passes it). Used by both Nuke and Build Channels deletes; `kind`
+    ("nuke" or "surgical") picks the filename and which files the retention prunes.
 
     Never raises — a backup failure must not be the thing that blocks a deploy,
     but it IS reported loudly so the user can decide to stop.
@@ -83,19 +95,28 @@ def backup_channels(tunarr_url, channels):
             prog = api(tunarr_url, "GET", f"/api/channels/{ch['id']}/programming")
             if prog is not None:
                 entry["programming"] = prog
+            shows = []
+            for slot in read_channel_schedule(tunarr_url, ch["id"]) or []:
+                show_id = slot.get("customShowId")
+                if slot.get("type") != "custom-show" or not show_id or slot.get("isMissing"):
+                    continue
+                shows.append({"show": slot.get("customShow"),
+                              "programs": api(tunarr_url, "GET", f"/api/custom-shows/{show_id}/programs")})
+            if shows:
+                entry["custom_shows"] = shows
             snapshot.append(entry)
 
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        path = f"tunarr_backup_{ts}.json.gz"
+        path = os.path.join(directory, f"{BACKUP_PREFIX[kind]}{ts}.json.gz")
         # No indent: this file is read by a restore, not by a human, and pretty
         # printing 150 MB of JSON buys nothing.
         with gzip.open(path, "wt", encoding="utf-8") as f:
             json.dump({"saved_at": ts, "tunarr_url": tunarr_url,
                        "channels": snapshot}, f)
 
-        # ponytail: keep the last N by filename (timestamps sort lexically); no
-        # rotation config until someone asks for one.
-        for stale in sorted(glob.glob(BACKUP_GLOB))[:-BACKUP_KEEP]:
+        # ponytail: keep the last N of this kind by filename (timestamps sort lexically);
+        # no rotation config until someone asks for one.
+        for stale in sorted(glob.glob(os.path.join(glob.escape(directory), BACKUP_GLOB[kind])))[:-BACKUP_KEEP]:
             try:
                 os.remove(stale)
             except OSError:
@@ -133,8 +154,8 @@ def delete_channels(tunarr_url, probe, from_ch=None, protect=None):
             if probe:
                 print(f"    [PROBE] Would delete #{ch['number']} {ch['name']}")
             else:
-                result = api(tunarr_url, "DELETE", f"/api/channels/{ch['id']}")
-                if result is not None:
+                # The channel, then its own "<name> Movies" custom show (backed up above).
+                if delete_channel(tunarr_url, ch):
                     print(f"    Deleted #{ch['number']} {ch['name']}")
                 time.sleep(0.1)
     for ch in preserved:
@@ -340,23 +361,21 @@ def main():
 
         channel_id = ch_result.get("id")
 
-        # Build and post schedule (pad opens the commercial gap when enabled)
-        schedule = build_schedule(shuffle, resolved, pad_ms=comm_pad_ms, playback=ch.get("playback"))
-        if not schedule:
-            print(f"  FAIL #{number} {name} — could not build schedule")
+        # Build and post schedule (pad opens the commercial gap when enabled). Movies go
+        # in the channel's new "<name> Movies" custom show; it's deleted again if Tunarr
+        # refuses the programming.
+        try:
+            program_channel(tunarr_url, channel_id, shuffle, resolved, [name],
+                            pad_ms=comm_pad_ms, playback=ch.get("playback"), new_channel=True)
+        except ChannelEngineError as e:
+            print(f"  FAIL #{number} {name} — programming failed: {e}")
             stats["skipped"] += 1
-            continue
-
-        prog_result = set_programming(tunarr_url, channel_id, schedule)
-        if prog_result is not None:
+        else:
             ep_count = sum(len(r["programs"]) for r in resolved)
             print(f"  Created #{number} {name} ({ep_count} programs, shuffle={shuffle})")
             if missing:
                 print(f"    Not found: {', '.join(missing[:5])}{'...' if len(missing) > 5 else ''}")
             stats["created"] += 1
-        else:
-            print(f"  FAIL #{number} {name} — programming failed")
-            stats["skipped"] += 1
 
         time.sleep(0.2)
 

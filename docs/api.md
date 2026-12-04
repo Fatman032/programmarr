@@ -25,7 +25,7 @@ change; don't restate it back into `CLAUDE.md`.
 | GET | `/api/channels/{number}` | Single channel by number; 404 if not found |
 | PUT | `/api/channels/{number}` | In-place update of one channel; 404 if not found, 400 if the name is blank |
 | DELETE | `/api/channels/{number}` | Remove one channel; 404 if not found |
-| POST | `/api/channels/{number}/apply` | **Save-and-Apply**: push one channel to Tunarr **in place** (preserves Tunarr id/Plex mapping). The channel must already exist in Tunarr and in `channels.json`. Acquires `deploy_lock` to avoid racing the scheduler. Returns `{ok,number,program_count}`; 404 if not in `channels.json`, 400 if Tunarr not configured, 409 on engine error. |
+| POST | `/api/channels/{number}/apply` | **Save-and-Apply**: push one channel to Tunarr **in place** (preserves Tunarr id/Plex mapping). The channel must already exist in Tunarr and in `channels.json`. Acquires `deploy_lock` to avoid racing the scheduler. Returns `{ok,number,program_count}`; 404 if not in `channels.json`, 400 if Tunarr not configured, 409 on engine error — including Tunarr refusing the new programming (never reported as ok). A movie or mixed channel's movies go in its "<channel> Movies" Tunarr custom show, created or refreshed here and renamed with the channel. |
 | POST | `/api/channels/{number}/icon` | Set/pin the channel's Tunarr icon. Body `{"mode": "badge"\|"tmdb"\|"custom"\|"clear", "url"?}`. badge/tmdb/custom pin the choice in channels.json (skipped by automatic art passes); clear resets to the Tunarr default and unpins. 409 if the channel isn't deployed or no verified TMDB logo exists. |
 | GET | `/api/library/titles` | Titles from `library.csv` (for autocomplete) |
 
@@ -52,6 +52,7 @@ change; don't restate it back into `CLAUDE.md`.
 | POST | `/api/pipeline/probe` | SSE-stream `create.py --probe` |
 | POST | `/api/pipeline/deploy` | SSE-stream `create.py`; query params: `protected` (comma-separated channel numbers to preserve), `no_delete` (bool) |
 | POST | `/api/pipeline/deploy-selective` | JSON body `DeployRequest{selections, protected_numbers, no_delete}`; reads **`channels.draft.json`**, filters to selected entries, writes `deploy_temp.json`, SSE-streams `create.py`. On `returncode=0`, runs `_reconcile_channels_json` to write `channels.json` from the deployed set and clean up staging files. |
+| POST | `/api/pipeline/surgical-deploy` | **Build Channels (Add/Edit).** Diffs `channels.draft.json` against `channels.json` (`channel_engine.classify_channels`): updates in place, deletes, then creates via `create.py --no-delete`; writes `channels.json`. Deletes first write a `tunarr_backup_surgical_*.json.gz` (same helper as Nuke; last 3 kept, separately from Nuke's) and remove each deleted channel's own "<channel> Movies" custom show after the channel. A refused update or delete is reported as an error; a channel Tunarr refused to delete (or that couldn't be deleted because the delete errored or Tunarr's channel list couldn't be read) stays in `channels.json`. SSE stream. |
 | POST | `/api/pipeline/images` | SSE-stream `fetch_images.py --apply` |
 | POST | `/api/pipeline/sync` | SSE-stream `sync_plex.py` |
 

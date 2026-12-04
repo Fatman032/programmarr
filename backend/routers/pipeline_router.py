@@ -2749,25 +2749,69 @@ async def run_surgical_deploy(req: SurgicalDeployRequest = SurgicalDeployRequest
                     yield _emit(f"  ! Error updating #{num} {name}: {e}")
 
             # ── 2. Deletes ────────────────────────────────────────────────────
+            # Back up first, like Nuke (create.backup_channels: the channels, their
+            # programming and their custom shows). A backup failure warns, never blocks.
+            if diff["delete"]:
+                def _backup():
+                    import create   # the CLI's own backup helper; SCRIPTS_DIR is on sys.path
+                    live = channel_engine.read_channels(tunarr_url)
+                    if live is None:
+                        return None, "Tunarr's channel list could not be read, so no backup was written"
+                    wanted = {d.get("number") for d in diff["delete"]}
+                    targets = [c for c in live if c.get("number") in wanted]
+                    if not targets:
+                        return None, ""
+                    path = create.backup_channels(tunarr_url, targets, directory=str(DATA_DIR),
+                                                  kind="surgical")
+                    return path, "" if path else "see the log"
+                try:
+                    backup_path, why = await asyncio.to_thread(_backup)
+                except Exception as e:
+                    backup_path, why = None, str(e)
+                if backup_path:
+                    yield _emit(f"  Backed up the channels being deleted -> {Path(backup_path).name}")
+                elif why:
+                    yield _emit(f"  ! WARNING: could not write the pre-delete backup ({why}) — deleting anyway")
+
+            kept_after_failed_delete: list[dict] = []
             for dep_ch in diff["delete"]:
                 num = dep_ch.get("number")
                 name = dep_ch.get("name", "")
                 yield _emit(f"  Deleting #{num} {name}…")
 
-                def _do_delete(n=num):
-                    tunarr_ch = channel_engine.find_channel_by_number(tunarr_url, n)
-                    if tunarr_ch:
-                        channel_engine.api(tunarr_url, "DELETE", f"/api/channels/{tunarr_ch['id']}")
-                    return tunarr_ch is not None
+                def _do_delete(n=num, also=channel_engine.guard_names(dep_ch)):
+                    live = channel_engine.read_channels(tunarr_url)
+                    if live is None:
+                        # Not the same as "not in Tunarr": the channel may well still be
+                        # there, so it must not be reported deleted or dropped from the record.
+                        raise channel_engine.ChannelEngineError(
+                            "Tunarr's channel list could not be read, so the channel was not deleted")
+                    tunarr_ch = next((c for c in live if c.get("number") == n), None)
+                    if not tunarr_ch:
+                        return None
+                    # The channel, then its own "<name> Movies" custom show.
+                    return channel_engine.delete_channel(tunarr_url, tunarr_ch, also)
 
                 try:
-                    found = await asyncio.to_thread(_do_delete)
-                    if not found:
+                    deleted = await asyncio.to_thread(_do_delete)
+                    if deleted is False:
+                        # Tunarr refused (or didn't answer): treat the channel as still
+                        # there, so it stays in channels.json (and managed_names) and
+                        # Programmarr and Tunarr agree.
+                        kept_after_failed_delete.append(dep_ch)
+                        errors.append(f"delete #{num} {name}: Tunarr did not delete it")
+                        yield _emit(f"  ! Error deleting #{num} {name}: Tunarr did not delete it "
+                                    f"— kept in Programmarr's channel list")
+                        continue
+                    if deleted is None:
                         yield _emit(f"    (#{num} not in Tunarr — skipped)")
                     yield _emit(f"  ✓ Deleted #{num} {name}")
                 except Exception as e:
+                    # Unknown whether Tunarr still has it: keep the record, like a refusal.
+                    kept_after_failed_delete.append(dep_ch)
                     errors.append(f"delete #{num} {name}: {e}")
-                    yield _emit(f"  ! Error deleting #{num} {name}: {e}")
+                    yield _emit(f"  ! Error deleting #{num} {name}: {e} "
+                                f"— kept in Programmarr's channel list")
 
             # ── 3. Creates — run via create.py on a temp file ─────────────────
             if diff["create"]:
@@ -2823,6 +2867,8 @@ async def run_surgical_deploy(req: SurgicalDeployRequest = SurgicalDeployRequest
             # other server's channels, which this run never touches.
             new_managed.extend(diff["foreign"])
             new_managed.extend(other_server)
+            # Channels Tunarr refused to delete are still there: keep their records.
+            new_managed.extend(kept_after_failed_delete)
 
             new_managed.sort(key=lambda c: c.get("number", 0))
             out_data = {
@@ -2836,7 +2882,8 @@ async def run_surgical_deploy(req: SurgicalDeployRequest = SurgicalDeployRequest
 
             # Persist managed_names so future surgical deploys know which channels
             # were planner-built (provenance for delete safety).
-            new_managed_names = [(ch.get("name") or "").strip() for ch in desired if ch.get("name")]
+            new_managed_names = [(ch.get("name") or "").strip()
+                                 for ch in desired + kept_after_failed_delete if ch.get("name")]
             updated_planner_state = {**planner_state, "managed_names": new_managed_names}
             try:
                 tmp = planner_state_path.with_suffix(".json.tmp")

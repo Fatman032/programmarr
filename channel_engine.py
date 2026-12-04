@@ -34,6 +34,10 @@ class ChannelEngineError(Exception):
     """
 
 
+class TunarrNoAnswer(ChannelEngineError):
+    """Tunarr didn't answer a change (timeout, connection error): it may have made it."""
+
+
 SHUFFLE_MAP = {
     "ordered": "ordered",
     "shuffle": "shuffle",
@@ -127,6 +131,13 @@ def tunarr_headers(extra=None):
 
 
 def api(tunarr_url, method, path, body=None, timeout=60):
+    return api_status(tunarr_url, method, path, body, timeout)[0]
+
+
+def api_status(tunarr_url, method, path, body=None, timeout=60):
+    """api(), plus how it ended: (reply, HTTP status) when Tunarr answered — reply is None
+    for an error status — or (None, None) when it didn't answer (timeout, connection
+    error), so the request may or may not have taken effect."""
     url = tunarr_url + path
     data = json.dumps(body).encode() if body is not None else None
     headers = tunarr_headers()
@@ -136,14 +147,14 @@ def api(tunarr_url, method, path, body=None, timeout=60):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             raw = r.read()
-            return json.loads(raw) if raw.strip() else {}
+            return (json.loads(raw) if raw.strip() else {}), getattr(r, "status", 200)
     except urllib.error.HTTPError as e:
         raw = e.read().decode(errors="replace")
         print(f"  ! HTTP {e.code} [{method} {path}]: {raw[:200]}")
-        return None
+        return None, e.code
     except Exception as e:
         print(f"  ! Error [{method} {path}]: {e}")
-        return None
+        return None, None
 
 
 def get_library_programs(tunarr_url, lib_id, timeout=120):
@@ -1661,7 +1672,7 @@ def _airdate_order(resolved_items):
     return [r[3] for r in rows]
 
 
-def build_schedule(shuffle_type, resolved_items, pad_ms=0, playback=None):
+def build_schedule(shuffle_type, resolved_items, pad_ms=0, playback=None, movie_show_id=None):
     """Build a rolling random schedule.
 
     pad_ms > 0 rounds each program up to the next pad_ms boundary, opening a flex
@@ -1671,7 +1682,7 @@ def build_schedule(shuffle_type, resolved_items, pad_ms=0, playback=None):
 
     playback is the optional per-channel structure dict:
     - {"structure": "interleaved", "episodes_per_block": N} reweights the random
-      slots so movies play chronological at weight n_shows and show slots use "next"
+      slots so movies play in release order at weight n_shows and show slots use "next"
       at weight N — on average N episodes air between consecutive movies.
     - {"structure": "timeline"} posts a Tunarr manual lineup in strict release order:
       items sorted by premiere (movie releaseDate; show's earliest episode date, year
@@ -1685,6 +1696,11 @@ def build_schedule(shuffle_type, resolved_items, pad_ms=0, playback=None):
       Like timeline, both are straight-through lineups that loop; commercials padding is a
       no-op there.
     - None (default) = unchanged legacy behavior (all weights 1).
+
+    movie_show_id is the channel's movie custom show (ensure_movie_show). It's required when
+    the channel has movies and plays random slots: its movies are one custom-show slot. The
+    manual lineups above list movies directly and don't use it. This function never talks
+    to Tunarr.
     """
     all_programs = [p for item in resolved_items for p in item["programs"]]
     if not all_programs:
@@ -1731,16 +1747,24 @@ def build_schedule(shuffle_type, resolved_items, pad_ms=0, playback=None):
                     "order": "next" if (is_ordered or is_block) else "shuffle",
                     "showId": show_id,
                 })
-        else:
+        elif item["programs"]:
             has_movies = True
 
     if has_movies:
+        # Tunarr 2026.10.4 removed the "movie" slot; the channel's movies live in its own
+        # custom show (see ensure_movie_show), played by one custom-show slot. Ordered
+        # channels keep that show in release order and play it "next" — "chronological"
+        # passes Tunarr's check but crashes its scheduler for custom shows.
+        if not movie_show_id:
+            raise ChannelEngineError("this channel has movies, so it needs its movie list "
+                                     "(custom show) before its schedule can be built")
         slots.append({
-            "type": "movie",
+            "type": "custom-show",
             "id": str(uuid.uuid4()),
             "cooldownMs": 0,
             "weight": 1,
-            "order": "chronological" if is_ordered else "shuffle",
+            "order": "next" if is_ordered else "shuffle",
+            "customShowId": movie_show_id,
         })
 
     structure = (playback or {}).get("structure")
@@ -1751,8 +1775,8 @@ def build_schedule(shuffle_type, resolved_items, pad_ms=0, playback=None):
             s["order"] = "next"
             s["weight"] = episodes_per_block
         for s in slots:
-            if s["type"] == "movie":
-                s["order"] = "chronological"
+            if s["type"] == "custom-show":
+                s["order"] = "next"
                 s["weight"] = max(1, len(show_slots))
 
     return {
@@ -1771,7 +1795,312 @@ def build_schedule(shuffle_type, resolved_items, pad_ms=0, playback=None):
 
 
 def set_programming(tunarr_url, channel_id, schedule_payload):
-    return api(tunarr_url, "POST", f"/api/channels/{channel_id}/programming", body=schedule_payload, timeout=120)
+    """POST a channel's programming. Returns Tunarr's reply, or None when Tunarr refused it
+    (an HTTP error status). Raises TunarrNoAnswer when Tunarr didn't answer — it may have
+    saved the programming anyway."""
+    reply, status = api_status(tunarr_url, "POST", f"/api/channels/{channel_id}/programming",
+                               body=schedule_payload, timeout=120)
+    if reply is None and status is None:
+        raise TunarrNoAnswer("Tunarr didn't answer")
+    return reply
+
+
+# ── Movie custom shows ─────────────────────────────────────────────────────────
+#
+# Tunarr 2026.10.4 removed the random-slot "movie" slot. A channel's movies now live in a
+# custom show named "<channel> Movies" (the name Tunarr's own upgrade gives them), played
+# by one custom-show slot. Programmarr finds the channel's show through the channel's own
+# schedule — never by name alone — so a show someone made or synced by hand is never
+# overwritten or deleted.
+
+_MANUAL_STRUCTURES = ("timeline", "list", "airdate")
+
+
+def custom_show_api(tunarr_url, method, path, body=None, timeout=120):
+    """One custom-show request. Returns (reply, None), or (None, Tunarr's reason).
+
+    Sent as compact JSON: Tunarr caps custom-show requests at 1 MB (~14,000 movies with
+    compact JSON, noticeably fewer with spaces). The reason is returned, not just printed,
+    so a refusal can be reported in the user's error.
+    """
+    data = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
+    headers = tunarr_headers()
+    if data:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(tunarr_url + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            return (json.loads(raw) if raw.strip() else {}), None
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode(errors="replace").strip()
+        reason = f"HTTP {e.code}" + (f": {raw[:200]}" if raw else "")
+        print(f"  ! {reason} [{method} {path}]")
+        return None, reason
+    except Exception as e:
+        print(f"  ! Error [{method} {path}]: {e}")
+        return None, str(e)
+
+
+def movie_show_name(channel_name):
+    """The custom show that holds a channel's movies: "<channel> Movies", like Tunarr's own."""
+    return f"{(channel_name or '').strip()} Movies"
+
+
+def needs_movie_show(resolved_items, playback=None):
+    """True when the channel's schedule plays movies through a custom-show slot: it has
+    movies and plays random slots (timeline/list/airdate list movies directly)."""
+    if (playback or {}).get("structure") in _MANUAL_STRUCTURES:
+        return False
+    return any(it.get("type") != "TV" and it.get("programs") for it in resolved_items)
+
+
+def movie_show_programs(resolved_items, ordered):
+    """The channel's movies as a custom show's program list. Ordered channels get release
+    order (the same key as the timeline: releaseDate, else Jan 1 of the year, unknown last,
+    ties by title); shuffled ones keep the listed order. A movie listed twice appears once."""
+    movies = [it for it in resolved_items if it.get("type") != "TV"]
+    if ordered:
+        movies = sorted(movies, key=lambda it: (_item_premiere_ms(it), (it.get("title") or "").lower()))
+    out, seen = [], set()
+    for it in movies:
+        for p in it.get("programs") or []:
+            if p["id"] in seen:
+                continue
+            seen.add(p["id"])
+            out.append({"type": "content", "id": p["id"],
+                        "duration": int(p.get("program", {}).get("duration") or 0) or 1})
+    return out
+
+
+def read_channel_schedule(tunarr_url, channel_id):
+    """The channel's slot-schedule slots, with each custom-show slot carrying `customShow`
+    (its id, name and sync fields, or None) and `isMissing`. [] when the channel has no slot
+    schedule; None when Tunarr can't be read.
+
+    GET /api/channels/{id}/schedule is small (slots only, not the month-long lineup).
+    """
+    sched = api(tunarr_url, "GET", f"/api/channels/{channel_id}/schedule")
+    if not isinstance(sched, dict):
+        return None
+    return list((sched.get("schedule") or {}).get("slots") or [])
+
+
+def _movie_show_key(channel_name):
+    """"<name> Movies" lowercased, for comparing; "" for a blank name."""
+    if not isinstance(channel_name, str) or not channel_name.strip():
+        return ""
+    return movie_show_name(channel_name).lower()
+
+
+def _plain_custom_shows(slots):
+    """The custom shows these slots play that are still in Tunarr and not synced to a
+    playlist, as {"id", "name"}, in schedule order."""
+    found = []
+    for s in slots or []:
+        if s.get("type") != "custom-show" or s.get("isMissing"):
+            continue
+        cs = s.get("customShow")
+        if not isinstance(cs, dict):
+            continue
+        if cs.get("syncExternalPlaylistId") or cs.get("syncMediaSourceId"):
+            continue
+        show_id = s.get("customShowId") or cs.get("id")
+        if show_id:
+            found.append({"id": show_id, "name": (cs.get("name") or "").strip()})
+    return found
+
+
+def deletable_movie_show(slots, names=()):
+    """The custom show Programmarr may DELETE for this channel, as {"id", "name"}, or None.
+
+    `slots` must be THIS channel's own schedule (read_channel_schedule) — a show is never
+    found by name alone. Only a show named exactly "<n> Movies" (any case) for one of
+    `names` (the channel's Tunarr name and its current/pending names) counts, and only when
+    it's still in Tunarr and not synced to a playlist. A show with any other name may be
+    someone's own, or one other channels play, so it's never deleted.
+    """
+    wanted = {_movie_show_key(n) for n in names or ()} - {""}
+    for show in _plain_custom_shows(slots):
+        if show["name"].lower() in wanted:
+            return show
+    return None
+
+
+def reusable_movie_show(slots, names=(), channels=None, channel_id=None):
+    """The custom show this channel's movies may be written INTO, as {"id", "name"}, or None.
+
+    "<n> Movies" for one of `names` wins, in `names` order (so put the name the channel is
+    going to first). Otherwise a show ending in " Movies" (a show left under an older name
+    when a rename's show rename failed) is adopted only when all of these hold: it is the
+    ONLY custom-show slot in the channel's schedule, it's still in Tunarr and not synced,
+    and its name isn't "<name> Movies" for another channel in `channels` (Tunarr's channel
+    list, which the caller already has). Without `channels` nothing is adopted that way.
+    """
+    plain = _plain_custom_shows(slots)
+    for n in names or ():
+        key = _movie_show_key(n)
+        for show in plain:
+            if key and show["name"].lower() == key:
+                return show
+    if channels is None:
+        return None
+    if len([s for s in slots or [] if s.get("type") == "custom-show"]) != 1 or len(plain) != 1:
+        return None
+    (show,) = plain
+    if not show["name"].lower().endswith(" movies"):
+        return None
+    others = {_movie_show_key(c.get("name")) for c in channels
+              if isinstance(c, dict) and (channel_id is None or c.get("id") != channel_id)}
+    if show["name"].lower() in others:
+        return None
+    return show
+
+
+def find_movie_show(tunarr_url, channel_id, names):
+    """The channel's movie show that may be deleted (deletable_movie_show) read from its
+    schedule, or None (also when the schedule can't be read)."""
+    return deletable_movie_show(read_channel_schedule(tunarr_url, channel_id), names)
+
+
+def delete_movie_show(tunarr_url, show_id):
+    """Delete a custom show. True when Tunarr confirmed it; never raises."""
+    reply, _ = custom_show_api(tunarr_url, "DELETE", f"/api/custom-shows/{show_id}")
+    return reply is not None
+
+
+def rename_movie_show(tunarr_url, show_id, new_name):
+    """Rename a custom show without touching its movies. Raises ChannelEngineError."""
+    reply, why = custom_show_api(tunarr_url, "PUT", f"/api/custom-shows/{show_id}",
+                                 {"name": new_name, "enableSync": False})
+    if reply is None:
+        raise ChannelEngineError(f"Tunarr did not rename the movie list ({why})")
+
+
+def ensure_movie_show(tunarr_url, channel_id, names, programs, channels=None, new_name=None):
+    """Make the channel's movie custom show hold exactly `programs` (movie_show_programs).
+
+    `names` are the names the channel may carry: its Tunarr name, then its current/pending
+    names (the first names a new show). channel_id None means a brand-new channel: nothing
+    to reuse. `channels` is Tunarr's channel list (see reusable_movie_show); `new_name` is
+    the name an Apply is about to give the channel, preferred when picking the show.
+
+    Reuses the show the channel's schedule plays when reusable_movie_show accepts it,
+    replacing its movie list in one request. Otherwise — or when Tunarr refuses the update
+    (it rejects ids of movies removed from the library moments ago) — creates a fresh one.
+    Returns {"id", "name", "created", "replaced"}: `created` when this call made the show
+    (delete it if the channel's programming is then refused), `replaced` the old show to
+    delete once the channel plays the new one — only when it passes the delete rule
+    (deletable_movie_show); any other old show is left in Tunarr.
+    Raises ChannelEngineError when the schedule can't be read or no show can be made.
+    """
+    show = None
+    replaced = None
+    if channel_id:
+        slots = read_channel_schedule(tunarr_url, channel_id)
+        if slots is None:
+            raise ChannelEngineError("could not read the channel's schedule from Tunarr")
+        show = reusable_movie_show(slots, ([new_name] if new_name else []) + list(names or []),
+                                   channels=channels, channel_id=channel_id)
+        if show:
+            ours = deletable_movie_show(slots, names)
+            replaced = show["id"] if ours and ours["id"] == show["id"] else None
+    if show:
+        reply, why = custom_show_api(tunarr_url, "PUT", f"/api/custom-shows/{show['id']}",
+                                     {"programs": programs, "enableSync": False})
+        if reply is not None:
+            return {"id": show["id"], "name": show["name"], "created": False, "replaced": None}
+        print(f"  ! Tunarr would not update the movie list '{show['name']}' ({why}) "
+              f"— making a fresh one")
+        if not replaced:
+            print(f"  ! The old movie list '{show['name']}' is left in Tunarr (Programmarr "
+                  f"only deletes a list named for the channel)")
+    first = next((n for n in names if isinstance(n, str) and n.strip()), "")
+    new_name = movie_show_name(first)
+    reply, why = custom_show_api(tunarr_url, "POST", "/api/custom-shows", {
+        "name": new_name, "programs": programs,
+        "syncMediaSourceId": None, "syncMediaSourceType": None, "syncExternalPlaylistId": None,
+    })
+    new_id = reply.get("id") if isinstance(reply, dict) else None
+    if not new_id:
+        raise ChannelEngineError(
+            f"Tunarr would not create the movie list '{new_name}' — movie channels need "
+            f"Tunarr 1.3.4 or newer ({why or 'no id in its reply'})")
+    return {"id": new_id, "name": new_name, "created": True, "replaced": replaced}
+
+
+def program_channel(tunarr_url, channel_id, shuffle_type, resolved, names, pad_ms=0,
+                    playback=None, new_channel=False, channels=None, new_name=None):
+    """Set a channel's programming, its movies through its movie custom show.
+
+    Makes or refreshes the show when needed (ensure_movie_show; `channels` and `new_name`
+    are passed on to it), builds the schedule, posts it, then tidies up: a show this call
+    created is deleted again if Tunarr refuses the programming (an HTTP error); a show it
+    replaced is deleted once the channel plays the new one. A channel that no longer needs
+    a movie show (no movies left, or a manual play order: timeline/list/airdate) has its
+    own show (deletable_movie_show, read from its schedule before the new programming
+    replaces it) deleted once Tunarr confirms the new programming. When Tunarr doesn't
+    answer, nothing is deleted: it may have saved the programming. new_channel=True skips
+    looking for a show to reuse. Returns (Tunarr's reply, the movie show dict or None).
+    Raises ChannelEngineError when anything is refused.
+    """
+    show = None
+    dropped = None   # the channel's own show, when its new schedule no longer plays one
+    if needs_movie_show(resolved, playback):
+        ordered = shuffle_type == "ordered" or (playback or {}).get("structure") == "interleaved"
+        show = ensure_movie_show(tunarr_url, None if new_channel else channel_id, names,
+                                 movie_show_programs(resolved, ordered),
+                                 channels=channels, new_name=new_name)
+    elif not new_channel:
+        # Unreadable schedule: nothing to drop (the update itself goes ahead).
+        dropped = find_movie_show(tunarr_url, channel_id, names)
+    schedule = build_schedule(shuffle_type, resolved, pad_ms=pad_ms, playback=playback,
+                              movie_show_id=show["id"] if show else None)
+    if not schedule:
+        if show and show["created"]:
+            delete_movie_show(tunarr_url, show["id"])
+        raise ChannelEngineError("no schedule could be built (no content resolved)")
+    try:
+        result = set_programming(tunarr_url, channel_id, schedule)
+    except TunarrNoAnswer:
+        # Tunarr may have saved it, so the channel may already play the new show: keep it
+        # (and any show it replaced).
+        raise ChannelEngineError(
+            "Tunarr didn't answer when sent the new schedule, so whether the channel has it "
+            "is unknown — try again")
+    if result is None:
+        if show and show["created"]:
+            delete_movie_show(tunarr_url, show["id"])
+        if show and not show["created"]:
+            raise ChannelEngineError(
+                "Tunarr refused the new schedule; the channel keeps its old schedule "
+                "(its movie list was already updated)")
+        if new_channel:
+            raise ChannelEngineError("Tunarr refused the channel's schedule")
+        raise ChannelEngineError("Tunarr refused the new schedule; the channel keeps its old schedule")
+    if show and show["replaced"] and not delete_movie_show(tunarr_url, show["replaced"]):
+        print(f"  ! The old movie list ({show['replaced']}) could not be deleted from Tunarr")
+    if dropped and not delete_movie_show(tunarr_url, dropped["id"]):
+        print(f"  ! The channel no longer plays its movie list '{dropped['name']}', but it "
+              f"could not be deleted from Tunarr")
+    return result, show
+
+
+def delete_channel(tunarr_url, channel, names=()):
+    """Delete a Tunarr channel, then its own movie custom show (deletable_movie_show: exactly
+    "<name> Movies", read from the channel's schedule first — never found by name alone).
+
+    The show goes only after the channel DELETE succeeded. `names` are extra names the
+    channel may carry besides Tunarr's own. Returns True when the channel was deleted.
+    Callers take the backup first (create.backup_channels).
+    """
+    show = find_movie_show(tunarr_url, channel["id"], [channel.get("name")] + list(names or []))
+    if api(tunarr_url, "DELETE", f"/api/channels/{channel['id']}") is None:
+        return False
+    if show and not delete_movie_show(tunarr_url, show["id"]):
+        print(f"  ! Deleted the channel, but its movie list '{show['name']}' could not be "
+              f"deleted from Tunarr")
+    return True
 
 
 # ── Surgical diff deploy (Add/Edit mode) ───────────────────────────────────────
@@ -1980,11 +2309,28 @@ def rename_channel(tunarr_url, channel_id, new_name):
         raise ChannelEngineError("Tunarr did not accept the new name")
 
 
+def read_channels(tunarr_url):
+    """Tunarr's channel list, or None when it can't be read (unlike an empty list)."""
+    channels = api(tunarr_url, "GET", "/api/channels")
+    return channels if isinstance(channels, list) else None
+
+
+class ListedChannel(dict):
+    """A Tunarr channel (a plain dict to every caller) that also carries `.listing`, the
+    channel list it was found in, so the other channels' names can be checked without
+    asking Tunarr again."""
+    listing = None
+
+
 def find_channel_by_number(tunarr_url, number):
-    """Return the live Tunarr channel dict (incl. id) for a channel number, or None."""
-    for ch in api(tunarr_url, "GET", "/api/channels") or []:
+    """Return the live Tunarr channel dict (incl. id) for a channel number, or None (also
+    when the channel list can't be read). The dict's `.listing` is the whole list."""
+    channels = read_channels(tunarr_url) or []
+    for ch in channels:
         if ch.get("number") == number:
-            return ch
+            found = ListedChannel(ch)
+            found.listing = channels
+            return found
     return None
 
 
@@ -1993,7 +2339,7 @@ def read_channel_programming(tunarr_url, channel_id):
 
     Uses GET /api/channels/{id}/programming. The `programs` field is a dict keyed by
     program ID (the same id-space as build_library_index's p["id"]), so its keys are
-    the current content set. Falls back to distinct content lineup ids if absent.
+    the current content set. Falls back to distinct content/custom lineup ids if absent.
     This set is the "current" side of the scheduler's change-detection diff.
     """
     pr = api(tunarr_url, "GET", f"/api/channels/{channel_id}/programming")
@@ -2002,7 +2348,9 @@ def read_channel_programming(tunarr_url, channel_id):
     programs = pr.get("programs")
     if isinstance(programs, dict):
         return set(programs.keys())
-    return {i["id"] for i in pr.get("lineup", []) if i.get("type") == "content" and i.get("id")}
+    # A movie channel's lineup lists its custom show's movies as "custom" items (same ids).
+    return {i["id"] for i in pr.get("lineup", [])
+            if i.get("type") in ("content", "custom") and i.get("id")}
 
 
 # ── Commercials: which filler lists a channel pulls its breaks from ─────────────
@@ -2096,9 +2444,11 @@ def update_channel_in_place(tunarr_url, number, shuffle, resolved, pad_ms=0, exp
     `outcome["name"]` = the name the Tunarr channel has once this returns.
 
     Looks the channel up by number (preserving its Tunarr id and Plex DVR mapping),
-    rebuilds the schedule from `resolved`, and POSTs it. This is the primitive the
-    live-channel scheduler calls after detecting a content change. Raises
-    ChannelEngineError if the channel is missing or no schedule can be built.
+    rebuilds the schedule from `resolved`, and POSTs it (program_channel: the movies go
+    through the channel's "<name> Movies" custom show, renamed along with the channel).
+    This is the primitive the live-channel scheduler calls after detecting a content
+    change. Raises ChannelEngineError if the channel is missing, no schedule can be built,
+    or Tunarr refuses the programming — a refusal is never reported as success.
 
     pad_ms preserves a commercials channel's gap on live updates (the pad must be
     re-applied or the gap, and thus the commercials, would vanish after a cycle).
@@ -2128,10 +2478,19 @@ def update_channel_in_place(tunarr_url, number, shuffle, resolved, pad_ms=0, exp
                 f"Channel #{number} name mismatch: Tunarr has '{ch.get('name')}', "
                 f"expected '{shown}' — refusing to overwrite "
                 f"(channels.json out of sync with Tunarr)")
-    schedule = build_schedule(SHUFFLE_MAP.get(shuffle, "shuffle"), resolved, pad_ms=pad_ms, playback=playback)
-    if not schedule:
+    if not any(it.get("programs") for it in resolved):
         raise ChannelEngineError(f"Channel #{number}: no schedule could be built (no content resolved)")
-    result = set_programming(tunarr_url, ch["id"], schedule)
+    # The names this channel's movie show may carry: Tunarr's own, then the guard's. The
+    # new name (Apply) is preferred when picking the show to reuse, never used to delete.
+    names = [ch.get("name")] + ([expected_name] if isinstance(expected_name, str)
+                                else list(expected_name or []))
+    try:
+        result, movie_show = program_channel(
+            tunarr_url, ch["id"], SHUFFLE_MAP.get(shuffle, "shuffle"), resolved, names,
+            pad_ms=pad_ms, playback=playback, channels=getattr(ch, "listing", None),
+            new_name=(new_name or "").strip() or None)
+    except ChannelEngineError as e:
+        raise ChannelEngineError(f"Channel #{number}: {e}")
     if filler_list_ids:
         try:
             sync_channel_fillers(tunarr_url, ch["id"], filler_list_ids)
@@ -2155,6 +2514,15 @@ def update_channel_in_place(tunarr_url, number, shuffle, resolved, pad_ms=0, exp
                 f"Channel #{number}: the schedule was updated, but the new name could not be "
                 f"set in Tunarr ({e})")
         now_named = new_name.strip()
+    # The movie show follows the channel's name (after a rename, or a show reused under
+    # an older name).
+    if movie_show and now_named and movie_show["name"] != movie_show_name(now_named):
+        # A failed rename only leaves the show's old name; the channel itself is done.
+        try:
+            rename_movie_show(tunarr_url, movie_show["id"], movie_show_name(now_named))
+        except ChannelEngineError as e:
+            print(f"  ! Channel #{number}: its movie list '{movie_show['name']}' could not be "
+                  f"renamed to '{movie_show_name(now_named)}' ({e})")
     if outcome is not None:
         outcome["name"] = now_named
     return result

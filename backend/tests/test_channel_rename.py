@@ -79,7 +79,7 @@ def test_a_save_without_a_rename_adds_nothing():
 
 
 @pytest.fixture
-def fake_tunarr(monkeypatch):
+def fake_tunarr(monkeypatch, movie_shows):
     rec = type("Rec", (), {"channels": [], "puts": [], "refuse_put": False})()
 
     def fake_api(tunarr_url, method, path, body=None, timeout=60):
@@ -413,7 +413,7 @@ class _Tunarr:
 
 
 @pytest.fixture
-def real(server, monkeypatch):  # noqa: F811
+def real(server, monkeypatch, movie_shows):  # noqa: F811
     """Apply runs the real update_channel_in_place; only Tunarr itself is faked."""
     def make(record, tunarr_has):
         tunarr = _Tunarr(tunarr_has)

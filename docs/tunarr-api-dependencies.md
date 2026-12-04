@@ -7,9 +7,16 @@ response fields it reads. Written for two audiences:
   Anything on this list is load-bearing for at least one downstream tool.
 - **Programmarr contributors**, as the list of places an upstream change can bite us.
 
-Verified against **Tunarr 1.3.13**. Programmarr does not gate on a version number — it
-probes for the endpoints it needs and reports what's missing, because a missing endpoint
-is directly observable and a minimum-version guess isn't.
+Verified against **Tunarr 1.3.13** and **2026.11.3**. Programmarr does not gate on a version
+number — it probes for the endpoints it needs and reports what's missing, because a missing
+endpoint is directly observable and a minimum-version guess isn't.
+
+**Minimum Tunarr for movie and mixed channels: 1.3.4** (custom-show slots and the
+`/api/custom-shows` endpoints). Tunarr 2026.10.4 removed the random-slot `movie` slot (it
+answers 400), so a channel's movies live in a custom show named "<channel> Movies" played by a
+`custom-show` slot; that works the same on every Tunarr from 1.3.4 on. On an older Tunarr,
+creating the show fails and the channel stops with "movie channels need Tunarr 1.3.4 or
+newer". TV-only channels and the timeline / list / air-date play orders don't use it.
 
 ## Endpoints
 
@@ -23,9 +30,14 @@ is directly observable and a minimum-version guess isn't.
 | GET | `/api/channels/{id}` | Read a full channel to edit its icon | whole object (round-tripped) |
 | POST | `/api/channels` | Create a channel | `id` |
 | PUT | `/api/channels/{id}` | Set/clear a channel icon | whole object (round-tripped) |
-| DELETE | `/api/channels/{id}` | Remove channels on a wipe-and-rebuild deploy | — |
-| GET | `/api/channels/{id}/programming` | Read the current lineup — drives change detection and pre-delete backups | `programs` (dict keyed by program id), `lineup[].type`, `lineup[].id` |
-| POST | `/api/channels/{id}/programming` | Write a channel's schedule | — |
+| DELETE | `/api/channels/{id}` | Remove channels (Nuke, and Build Channels deletes) | — |
+| GET | `/api/channels/{id}/programming` | Read the current lineup — drives change detection and pre-delete backups | `programs` (dict keyed by program id), `lineup[].type` (`content` or `custom`), `lineup[].id` |
+| POST | `/api/channels/{id}/programming` | Write a channel's schedule | — (an HTTP error = refused, reported as an error; no answer = result unknown, also an error, and a movie show made for it is kept) |
+| GET | `/api/channels/{id}/schedule` | Find the channel's own movie custom show (slots only, small). A failed read stops the update. An empty reply = no slot schedule | `schedule.slots[].type`, `.customShowId`, `.customShow.{name, syncExternalPlaylistId, syncMediaSourceId}`, `.isMissing` |
+| POST | `/api/custom-shows` | Make a channel's "<channel> Movies" show (compact JSON: Tunarr caps custom-show requests at 1 MB) | `id` |
+| PUT | `/api/custom-shows/{id}` | Replace its movie list (`programs` + `enableSync: false`), or rename it (`name` + `enableSync: false`, no `programs`). 2026.11 answers 400 if a program id no longer exists | — |
+| GET | `/api/custom-shows/{id}/programs` | Pre-delete backups | whole reply (saved) |
+| DELETE | `/api/custom-shows/{id}` | Delete a channel's own show after the channel is deleted, or a show it replaced | — |
 | POST | `/api/upload/image` | Upload generated channel badge art | `fileUrl` |
 | GET | `/api/filler-lists` | Populate the commercials picker | `id`, `name`, `contentCount` |
 | GET | `/api/xmltv.xml` | Plex DVR sync and the guide grid | channel ids of the form `C{number}.{...}.tunarr.com` |
@@ -49,10 +61,17 @@ writes a channel that looks fine and plays nothing.
     "padMs": 0,
     "padStyle": "episode",
     "randomDistribution": "uniform",
-    "slots": [{ "type": "show|movie", "order": "next|chronological", "weight": 1 }]
+    "slots": [
+      { "type": "show", "showId": "<show id>", "order": "next|shuffle", "weight": 1, "cooldownMs": 0 },
+      { "type": "custom-show", "customShowId": "<the channel's movie show>", "order": "next|shuffle", "weight": 1, "cooldownMs": 0 }
+    ]
   }
 }
 ```
+
+The custom-show slot only ever uses `next` (ordered channels: the show holds the movies in
+release order) or `shuffle`. `chronological` and `alphanumeric` pass Tunarr's check but crash
+its scheduler for custom shows.
 
 `padMs` opens the gaps that `fillerCollections` fills at playback — that's how
 Programmarr does commercials between shows.
@@ -75,6 +94,9 @@ These aren't endpoints, but a change to any of them would be just as breaking:
 - **`programs` in the programming response is keyed by program id**, and those ids match
   the ones from `/api/media-libraries/{id}/programs`. That shared id-space is what makes
   change detection possible without a state file.
+- **A custom show's programs keep their library ids in the channel's programming.** A movie
+  channel's lineup lists its show's movies (`custom` items) under the same program ids, so the
+  live-update diff works for movie channels too.
 - **XMLTV channel ids encode the channel number** as the first dotted segment
   (`C10.97.tunarr.com` → channel 10). Plex DVR sync parses this.
 

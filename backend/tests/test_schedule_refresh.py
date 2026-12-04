@@ -251,7 +251,7 @@ def test_restart_errors_are_plain(tunarr):
 
 
 @pytest.fixture
-def in_place(monkeypatch, tunarr):
+def in_place(monkeypatch, tunarr, movie_shows):
     monkeypatch.setattr(channel_engine, "find_channel_by_number", lambda url, n: {"id": "tid", "number": n, "name": "Test"})
     monkeypatch.setattr(channel_engine, "set_programming", lambda url, cid, payload: tunarr.calls.append(("POST", "programming", None)) or {"ok": True})
     return tunarr

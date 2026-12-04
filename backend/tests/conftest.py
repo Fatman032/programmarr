@@ -82,3 +82,64 @@ def seed(pr):
                 w.writerow({k: r.get(k, "") for k in CSV_FIELDS})
         return path
     return _seed
+
+
+class FakeMovieShows:
+    """Tunarr's custom shows, in memory (see the `movie_shows` fixture).
+
+    .shows      id -> {"id", "name", "programs"}
+    .calls      every (method, path, body) sent through channel_engine.custom_show_api
+    .slots      channel id -> the slots GET /api/channels/{id}/schedule returns
+    .refuse     set of methods ("POST", "PUT", "DELETE") Tunarr refuses
+    """
+
+    def __init__(self):
+        self.shows, self.calls, self.slots, self.refuse = {}, [], {}, set()
+        self._next = 0
+
+    def add(self, name, channel_id=None, **extra):
+        """A show already in Tunarr; with channel_id, that channel's schedule plays it."""
+        self._next += 1
+        show = {"id": f"cs-{self._next}", "name": name, "programs": [], **extra}
+        self.shows[show["id"]] = show
+        if channel_id:
+            self.slots.setdefault(channel_id, []).append(
+                {"type": "custom-show", "customShowId": show["id"], "customShow": dict(show),
+                 "isMissing": False})
+        return show["id"]
+
+    def api(self, url, method, path, body=None, timeout=120):
+        self.calls.append((method, path, body))
+        if method in self.refuse:
+            return None, f"HTTP 400: refused {method}"
+        if method == "POST" and path == "/api/custom-shows":
+            self._next += 1
+            show = {"id": f"cs-{self._next}", "name": body["name"], "programs": body["programs"]}
+            self.shows[show["id"]] = show
+            return dict(show), None
+        show_id = path.rsplit("/", 1)[1]
+        if show_id not in self.shows:
+            return None, "HTTP 404"
+        if method == "PUT":
+            if "programs" in body:
+                self.shows[show_id]["programs"] = body["programs"]
+            if body.get("name"):
+                self.shows[show_id]["name"] = body["name"]
+            return dict(self.shows[show_id]), None
+        if method == "DELETE":
+            del self.shows[show_id]
+            return {"id": show_id}, None
+        raise AssertionError(f"unexpected custom-show call: {method} {path}")
+
+
+@pytest.fixture
+def movie_shows(monkeypatch):
+    """Stand in for Tunarr's custom shows, where movie channels keep their movies: the
+    custom-show requests and the channel schedule reads. Everything else still goes
+    through the test's own fake channel_engine.api."""
+    import channel_engine
+    rec = FakeMovieShows()
+    monkeypatch.setattr(channel_engine, "custom_show_api", rec.api)
+    monkeypatch.setattr(channel_engine, "read_channel_schedule",
+                        lambda url, cid: [dict(s) for s in rec.slots.get(cid, [])])
+    return rec

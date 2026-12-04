@@ -8,15 +8,65 @@ All notable changes to Programmarr are documented here. This project follows
 
 ### Fixed
 
-- **Works with Tunarr 2026.11** (#22). Tunarr 2026.11 sends its library list in pages instead of
-  all at once, and Programmarr crashed reading it: deploys, Save and Apply, live-channel updates,
-  the Add box and exports all failed. Programmarr now reads every page, and still works with older
-  Tunarr. If a page can't be read, that library counts as unreadable (the existing warning) rather
-  than being used half-read. Ported from the upstream fix by jamesmattson (upstream #43).
+- **Reads Tunarr 2026.11's library list** (#22). Tunarr 2026.11 sends its library list in pages
+  instead of all at once, and Programmarr crashed reading it: deploys, Save and Apply, live-channel
+  updates, the Add box and exports all failed. Programmarr now reads every page, and still works
+  with older Tunarr. If a page can't be read, that library counts as unreadable (the existing
+  warning) rather than being used half-read. Ported from the upstream fix by jamesmattson
+  (upstream #43).
+
+- **Movie and mixed channels work with Tunarr 2026.10.4 and newer.** Tunarr 2026.10.4 removed the
+  schedule slot Programmarr used for a channel's movies, so creating a movie or mixed TV + movie
+  channel failed, and Save and Apply or a live update of one changed nothing. A channel's movies
+  now play from a Tunarr custom show (see Changed). TV-only channels and the timeline, list and
+  air-date play orders were not affected.
+
+- **A failed Tunarr update is reported.** Save and Apply, Build Channels and live-channel updates
+  said a channel was updated even when Tunarr refused the new programming. They now show it as
+  failed, and the channel keeps its old schedule (a movie channel's movie list may already be
+  updated).
+
+- **Build Channels backs up before deleting.** Removing a channel in Build Channels now writes a
+  `tunarr_backup_surgical_*.json.gz` first, like Nuke always did (the README already said every
+  delete was backed up).
+
+- **Build Channels reports a delete Tunarr refused.** It used to say "Deleted" and drop the channel
+  from Programmarr's list even when Tunarr kept it. It now shows the delete as failed and keeps the
+  channel, so Programmarr and Tunarr still agree. The same goes when Tunarr's channel list can't be
+  read or the delete hits an error, and a backup that couldn't be written says so.
 
 - **The version number is right again** (#15). The version Programmarr shows, and the one the
   update banner compares, now matches the release. 1.2.1 and 1.2.2 still called themselves 1.2.0,
   and the frontend lock file said 0.7.0.
+
+### Changed
+
+- **Programmarr makes a custom show for each movie or mixed channel**, named "<channel> Movies"
+  (it appears on Tunarr's Custom Shows page). Programmarr keeps its movie list current, renames it
+  with the channel and deletes it when it deletes the channel. Ordered and interleaved channels
+  keep the movies in release order. Tunarr's own upgraded "<channel> Movies" shows are taken over.
+  The only show Programmarr ever deletes is "<channel> Movies" on that channel's own schedule. A
+  show synced from a playlist, or a show with any other name, is never deleted: it may be one you
+  made or one another channel uses. It writes its movie list into a show the channel already plays, never a synced
+  one: "<channel> Movies", or — when that's the channel's only custom show and it isn't named for
+  another channel — a "… Movies" list left under the channel's old name after a rename (reused,
+  not doubled). Backups now include the deleted channels' custom shows.
+
+- **A channel that stops playing movies drops its movie list.** When a channel no longer has
+  movies, or switches to the timeline, list or air-date play order, Programmarr deletes its
+  "<channel> Movies" custom show once Tunarr has taken the new schedule.
+
+- **Nuke and Build Channels backups are kept separately.** Each keeps its own 3 most recent, so
+  a few small Build Channels deletes no longer push out your last Nuke backup.
+
+### Notes
+
+- **Movie channels need Tunarr 1.3.4 or newer.** On older Tunarr, creating a movie channel stops
+  with "movie channels need Tunarr 1.3.4 or newer".
+- **After updating Tunarr to 2026.10.4 or newer**, existing movie channels keep playing, but Tunarr's
+  upgrade only copies the movies that fit the channel's current month into their new list. Save
+  and Apply each movie channel once to bring back its full list; live channels fix themselves at
+  their next refresh.
 
 ## [1.2.2] — 2026-12-04
 

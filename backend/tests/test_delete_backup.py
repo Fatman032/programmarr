@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import channel_engine
 import create
 
 
@@ -36,16 +37,25 @@ def fake_api(calls):
         if method == "GET" and path.endswith("/programming"):
             return {"lineup": [{"type": "content", "id": "p-" + path.split("/")[3]}],
                     "programs": {"p1": {"title": "Something"}}}
+        if method == "GET" and path.endswith("/schedule"):
+            return {}       # no slot schedule
         if method == "DELETE":
             return {}
         return None
     return _api
 
 
+def use_fake_api(monkeypatch, calls):
+    """create.py and channel_engine (schedule reads, channel deletes) share one fake Tunarr."""
+    api = fake_api(calls)
+    monkeypatch.setattr(create, "api", api)
+    monkeypatch.setattr(channel_engine, "api", api)
+
+
 def test_backup_written_before_delete(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     calls = []
-    monkeypatch.setattr(create, "api", fake_api(calls))
+    use_fake_api(monkeypatch, calls)
 
     create.delete_channels("http://tunarr", probe=False)
 
@@ -69,7 +79,7 @@ def test_backup_written_before_delete(tmp_path, monkeypatch):
 def test_probe_writes_no_backup(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     calls = []
-    monkeypatch.setattr(create, "api", fake_api(calls))
+    use_fake_api(monkeypatch, calls)
 
     create.delete_channels("http://tunarr", probe=True)
 
@@ -82,7 +92,7 @@ def test_backup_failure_does_not_block_delete(tmp_path, monkeypatch):
     is its own failure mode."""
     monkeypatch.chdir(tmp_path)
     calls = []
-    monkeypatch.setattr(create, "api", fake_api(calls))
+    use_fake_api(monkeypatch, calls)
     monkeypatch.setattr(create, "open", None, raising=False)
 
     def boom(*a, **k):
@@ -99,8 +109,45 @@ def test_rotation_keeps_last_n(tmp_path, monkeypatch):
     monkeypatch.setattr(create, "BACKUP_KEEP", 3)
     for i in range(5):
         (tmp_path / f"tunarr_backup_2020010{i}T000000Z.json.gz").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(create, "api", fake_api([]))
+    use_fake_api(monkeypatch, [])
 
     create.backup_channels("http://tunarr", CHANNELS)
 
     assert len(list(tmp_path.glob("tunarr_backup_*.json.gz"))) == 3
+
+
+def _backups(tmp_path):
+    names = sorted(p.name for p in tmp_path.glob("tunarr_backup_*.json.gz"))
+    return ([n for n in names if not n.startswith("tunarr_backup_surgical_")],
+            [n for n in names if n.startswith("tunarr_backup_surgical_")])
+
+
+def test_surgical_backups_never_rotate_out_a_nuke_backup(tmp_path, monkeypatch):
+    """Build Channels deletes keep their own last 3, so a run of small deletes can't
+    push the one Nuke backup (the big one worth keeping) out."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "tunarr_backup_20200101T000000Z.json.gz").write_text("{}", encoding="utf-8")
+    for i in range(3):
+        (tmp_path / f"tunarr_backup_surgical_2020020{i}T000000Z.json.gz").write_text("{}", encoding="utf-8")
+    use_fake_api(monkeypatch, [])
+
+    path = create.backup_channels("http://tunarr", CHANNELS, directory=str(tmp_path), kind="surgical")
+
+    assert Path(path).name.startswith("tunarr_backup_surgical_")
+    nuke, surgical = _backups(tmp_path)
+    assert nuke == ["tunarr_backup_20200101T000000Z.json.gz"]
+    assert len(surgical) == 3 and "tunarr_backup_surgical_20200200T000000Z.json.gz" not in surgical
+
+
+def test_nuke_backups_never_rotate_out_a_surgical_backup(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "tunarr_backup_surgical_20200101T000000Z.json.gz").write_text("{}", encoding="utf-8")
+    for i in range(3):
+        (tmp_path / f"tunarr_backup_2020020{i}T000000Z.json.gz").write_text("{}", encoding="utf-8")
+    use_fake_api(monkeypatch, [])
+
+    create.backup_channels("http://tunarr", CHANNELS)
+
+    nuke, surgical = _backups(tmp_path)
+    assert surgical == ["tunarr_backup_surgical_20200101T000000Z.json.gz"]
+    assert len(nuke) == 3 and "tunarr_backup_20200200T000000Z.json.gz" not in nuke

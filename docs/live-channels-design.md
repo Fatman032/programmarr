@@ -300,10 +300,48 @@ refresh (circular import with the router layer; revisit in 2b if staleness bites
 
 ### Playback structure (Phase 2b)
 
-Interleaved = random-slot weighting (movie slot chronological at weight n_shows, show slots
-"next" at weight N) — an average-N approximation, accepted over exact alternation because it
+Interleaved = random-slot weighting (the movies' custom-show slot "next" at weight n_shows,
+the show holding the movies in release order; show slots "next" at weight N) — an average-N approximation, accepted over exact alternation because it
 reuses Tunarr's scheduler verbatim. Timeline = manual lineup (the only Tunarr type that can
 express strict cross-media release order); the live diff is unaffected because
 read_channel_programming extracts content ids from either lineup shape. Rejected: exact
 movie/episode alternation via generated manual lineups for interleaved too (loses Tunarr's
 rolling-window randomization and 30-day horizon for no user-visible gain).
+
+### Movies in a custom show (1.2.3, Tunarr 2026.10.4)
+
+Tunarr 2026.10.4 removed the random-slot `movie` slot (400). A channel's movies now live in a
+custom show "<channel> Movies" (the name Tunarr's own upgrade uses), played by one
+`custom-show` slot (`shuffle`, or `next` with the show in release order for ordered and
+interleaved channels — `chronological` crashes Tunarr's scheduler for custom shows). Works the
+same from Tunarr 1.3.4 on. `channel_engine.program_channel` → `ensure_movie_show` finds the
+channel's show through its own schedule (`GET /api/channels/{id}/schedule`; if that can't be read the update
+stops). Only shows that schedule plays, that aren't synced and still exist, are considered, under
+two separate rules:
+
+- **Delete** (`deletable_movie_show`): only a show named exactly "<n> Movies" (any case) for the
+  channel's Tunarr name or one of its guard names (current/pending). Deleting a channel uses it,
+  and so does an update that leaves the channel with no movie slot (no movies left, or
+  timeline/list/airdate): that show is deleted once Tunarr confirms the new programming, never
+  on a refusal or no answer. A show with any other name may be someone's own or another
+  channel's, so it's never deleted.
+- **Reuse** (`reusable_movie_show`): an exact "<n> Movies" wins, the Apply's new name first.
+  Otherwise a show ending in " Movies" (left under an older name by a failed show rename) is
+  adopted — and renamed — only when it's the schedule's only custom-show slot and its name
+  isn't "<another Tunarr channel's name> Movies" (checked against the channel list
+  `find_channel_by_number` already read, no extra request). Anything else: a new show is made
+  and the others are left alone.
+
+A refused list update (a movie removed minutes ago) makes a fresh show and repoints the
+channel; the old show is deleted only if it passes the delete rule, otherwise it's left in
+Tunarr. `build_schedule` stays free of Tunarr calls (it takes `movie_show_id`).
+
+The live diff is unchanged: the channel's programming lists the show's movies (`custom` lineup
+items) under their library ids, so `read_channel_programming` sees the same set. Failures are
+no longer hidden: `update_channel_in_place` raises when Tunarr refuses the programming (and
+deletes a show it had just created; if Tunarr doesn't answer, the show is kept, since Tunarr
+may have saved the schedule), so Save and Apply, Build Channels and the scheduler report
+it. After a Tunarr upgrade, Tunarr's own migrated show may hold only what fit the old ~31-day
+lineup; the next update refreshes it with the full list. Rejected: smart collections (bigger
+change), a cross-channel "is this show used elsewhere" check before deleting (one big read per
+channel — too heavy on Tunarr).
