@@ -4,7 +4,7 @@ All notable changes to Programmarr are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [1.2.3] — Unreleased
+## [1.2.3] — 2026-12-04
 
 ### Fixed
 
@@ -14,7 +14,11 @@ All notable changes to Programmarr are documented here. This project follows
   Tunarr. If a page can't be read, that library counts as unreadable (the existing warning) rather
   than being used half-read. Ported from the upstream fix by jamesmattson (upstream #43).
 
-## [1.2.2] — Unreleased
+- **The version number is right again** (#15). The version Programmarr shows, and the one the
+  update banner compares, now matches the release. 1.2.1 and 1.2.2 still called themselves 1.2.0,
+  and the frontend lock file said 0.7.0.
+
+## [1.2.2] — 2026-12-04
 
 ### Security
 
@@ -26,7 +30,7 @@ All notable changes to Programmarr are documented here. This project follows
   export, collections, Live TV sync and channel building hide the token, and channel-art lookups
   hide the TMDB key in the errors they log.
 
-## [1.2.1] — Unreleased
+## [1.2.1] — 2026-12-01
 
 Security fixes (#23). The problems were reported privately to upstream Programmarr by
 NateAtOrgTech and fixed there by jamesmattson; this release ports that fix and extends it to

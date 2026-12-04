@@ -414,6 +414,10 @@ nothing is pushed without the owner's approval. Features go on `beta` and reach 
 the owner says they're ready. Bug fixes go on `main` as batched patch releases, tested before
 pushing; after each bug-fix release, `main` is merged into `beta`.
 
+**Every release commit sets the version** in `frontend/package.json` and `frontend/package-lock.json`
+(the version the app shows and the update banner compares comes from `package.json`) and dates its
+`CHANGELOG.md` entry.
+
 **GitHub Releases are notes only** — they build nothing. The in-app update banner
 (`GET /api/update-check`) currently polls the upstream AlpineArchitecture repo's releases, not
 this fork's (known, tracked separately).
