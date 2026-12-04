@@ -2,8 +2,8 @@
 
 Programmarr started as a handful of Python scripts, and they're all still here. If you'd
 rather not run another server on your network, you can do **everything the web app does** from
-the terminal. The scripts have **zero dependencies beyond the Python 3 standard library** and
-run standalone.
+the terminal. The scripts run standalone; they need a few Python packages (Pillow draws the
+generated channel badges), installed from the repo's pinned list.
 
 > **Where config lives:** in the CLI, `config.json` sits in the **project root** (next to
 > `programmarr.py`). In Docker it lives in `data/`. Same file shape either way — see
@@ -13,13 +13,14 @@ run standalone.
 
 ## Requirements
 
-- Python 3 (no `pip install` needed — stdlib only)
+- Python 3 and the packages in `backend/requirements.txt` (pinned by `backend/constraints.txt`)
 - A running [Tunarr](https://github.com/chrisbenincasa/tunarr) instance and a Plex server
 - Optionally a [TMDB API key](https://www.themoviedb.org/settings/api) for channel logos
 
 ```bash
-git clone https://github.com/AlpineArchitecture/programmarr.git
+git clone https://github.com/Fatman032/programmarr.git
 cd programmarr
+pip install -r backend/requirements.txt -c backend/constraints.txt
 python programmarr.py
 ```
 

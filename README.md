@@ -70,7 +70,7 @@ services:
 docker compose up -d
 ```
 
-That's it — the image is pre-built on [GHCR](https://github.com/AlpineArchitecture/programmarr/pkgs/container/programmarr). No local build step needed, and nothing to clone.
+That's it — the image is pre-built on [GHCR](https://github.com/Fatman032/programmarr/pkgs/container/programmarr). No local build step needed, and nothing to clone.
 
 ### 3. Open the UI
 
@@ -272,7 +272,7 @@ gunzip -c data/tunarr_backup_20260819T195358Z.json.gz > lineup.json
 Each entry has the original `channel` object (including its Tunarr `id`), the raw
 `programming` payload and, when the channel plays custom shows, `custom_shows` (each show and
 its program list). If you ever need to recover a lineup, open an
-[issue](https://github.com/AlpineArchitecture/programmarr/issues) with that file's structure
+[issue](https://github.com/Fatman032/programmarr/issues) with that file's structure
 and I'll help — and if it happens to anyone, a proper restore command moves to the top of the list.
 
 ---
@@ -316,7 +316,8 @@ Any channel can play commercials in the gaps between shows. In Tunarr, create a 
 ## CLI (advanced)
 
 If you prefer the terminal, everything the web app does is available from the command line — no
-Docker, no extra server. The Python scripts have zero dependencies beyond the standard library.
+Docker, no extra server. Install the Python packages first:
+`pip install -r backend/requirements.txt -c backend/constraints.txt`.
 
 ```bash
 python programmarr.py
@@ -332,4 +333,4 @@ scripts directly (cron-friendly), and editing `config.json` by hand for advanced
 
 Built with [Claude Code](https://claude.ai/claude-code). Made possible by [Tunarr](https://github.com/chrisbenincasa/tunarr), [Plex](https://www.plex.tv/), [TMDB](https://www.themoviedb.org/), and [Kometa](https://kometa.wiki/).
 
-[⭐ Star on GitHub](https://github.com/AlpineArchitecture/programmarr) · [🐛 Report a Bug](https://github.com/AlpineArchitecture/programmarr/issues) · [🍴 This fork](https://github.com/Fatman032/programmarr)
+[⭐ Star on GitHub](https://github.com/Fatman032/programmarr) · [🐛 Report a Bug](https://github.com/Fatman032/programmarr/issues)

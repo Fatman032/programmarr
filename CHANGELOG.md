@@ -30,6 +30,23 @@ All notable changes to Programmarr are documented here. This project follows
   when the Plex or Jellyfin address changes. Repeat lookups on the same server still reuse the
   last read, so Tunarr isn't read any more often than before.
 
+- **The update banner checks this fork's releases** (part of #13). It was checking the original
+  project's releases, so it never offered this fork's updates.
+
+### Changed
+
+- **`docker-compose.yml` pulls `ghcr.io/fatman032/programmarr:latest`.** README, the CLI guide,
+  the issue-form links and the Wikidata User-Agent now point at this fork too. The CLI guide no
+  longer says the scripts need nothing beyond Python itself: install
+  `backend/requirements.txt` first (Pillow draws the channel badges).
+- Internal: the GitHub Actions workflows moved to the Node 24 versions of their actions.
+
+### Notes
+
+- **If you copied an older `docker-compose.yml`**, change its `image:` line to
+  `ghcr.io/fatman032/programmarr:latest`, then run `docker compose pull` and
+  `docker compose up -d`.
+
 ## [1.2.3] — 2026-12-04
 
 ### Fixed

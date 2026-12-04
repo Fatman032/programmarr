@@ -247,13 +247,16 @@ more playable programs (a series beats a lone film) — pin it with a typed ref
 emits typed refs automatically for exactly those colliding titles (#39). Live channels add one more content-ref type (`{"match": "title_contains", …}`),
 documented under Live Channels.
 
-**Write-only-on-deploy invariant.** `channels.json` is the record of **deployed channels**
-and must stay in sync with Tunarr. Two rules:
+**channels.json invariant.** `channels.json` is Programmarr's record of its channels. Planner
+builders never write it; only the writers listed below do. Editor Save and the script endpoints
+can leave it ahead of Tunarr until Apply or a deploy. Two rules:
 
 1. **Planner-flow builders** (`compose`, `validate`, `discover-prompt`, `apply_collections`)
    read/write **`channels.draft.json`** only — never the deployed record. Abandoning a creation
    can at worst leave a stale draft.
-2. **`channels.json` is written in exactly three ways:**
+2. **`channels.json` writers in the data dir** (the full list — a new writer must be added
+   here; the CLI's `programmarr.py` also rewrites the project-root file when normalizing LLM
+   output):
    - `deploy-selective` (`pipeline_router.py`: `_reconcile_channels_json`) — on a successful
      `create.py` exit (Nuke mode), writes the deployed set then clears `channels.draft.json`
      and `deploy_temp.json`.
@@ -265,6 +268,17 @@ and must stay in sync with Tunarr. Two rules:
      delete-recreates live channels.
    - `POST /api/channels/{number}/apply` — saves one entry and immediately patches Tunarr in
      place; they are always written together.
+   - Channels-editor record edits that don't touch Tunarr (`channels_router.save`):
+     `PUT /api/channels/{number}` (Save — a rename waits for Apply via `tunarr_name`),
+     `PUT /api/channels` (whole file), `DELETE /api/channels/{number}` (stops managing; the
+     Tunarr channel stays).
+   - `POST /api/channels/{number}/icon` — under `deploy_lock`, sets or clears the channel's
+     Tunarr icon (uploading a badge if needed), then writes or removes the `icon` pin.
+   - Startup server tagging (`channel_tags.tag_files`, from `main.py`) — adds a missing
+     `"server"` tag to each channel; changes nothing else.
+   - The script endpoints `POST /api/pipeline/no-ai` and `POST /api/pipeline/collections` run
+     `generate_no_ai.py` / `generate_from_collections.py --apply`, which write `channels.json`
+     in the data dir. The UI doesn't call them.
 
 **Surgical deploy invariants (Add/Edit mode — never relax these):**
 - `classify_channels(desired, deployed, prior_managed)` in `channel_engine.py` is the pure,
@@ -423,8 +437,8 @@ pushing; after each bug-fix release, `main` is merged into `beta`.
 `CHANGELOG.md` entry.
 
 **GitHub Releases are notes only** — they build nothing. The in-app update banner
-(`GET /api/update-check`) currently polls the upstream AlpineArchitecture repo's releases, not
-this fork's (known, tracked separately).
+(`GET /api/update-check`) polls this fork's latest release (`Fatman032/programmarr`,
+`/releases/latest`, so pre-releases are skipped).
 
 **SemVer:** patch = fixes/tweaks; minor = new features/UI/flags/endpoints; major = breaking
 pipeline/schema/API changes.
@@ -482,7 +496,9 @@ authoring UI and status cards), full rationale, rejected alternatives, and histo
 
 ## Issues
 
-Tracked in GitHub Issues (`AlpineArchitecture/programmarr`) via the `gh` CLI. Label
-vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`.
+Tracked in GitHub Issues (`Fatman032/programmarr`) via the `gh` CLI, using the repo's
+default labels (`bug`, `documentation`, `enhancement`, `question`, `duplicate`, `invalid`,
+`wontfix`, `accessibility`, `good first issue`, `help wanted`). Draft each issue and get the
+owner's OK before posting it.
 Bug reports come in through `.github/ISSUE_TEMPLATE/`, which requires the Programmarr and
 Tunarr versions and the media-source type — the three fields that explain most reports.

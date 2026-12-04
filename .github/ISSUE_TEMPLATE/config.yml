@@ -1,7 +1,8 @@
+---
 blank_issues_enabled: true
 contact_links:
   - name: Question or setup help
-    url: https://github.com/AlpineArchitecture/programmarr/discussions
+    url: https://github.com/Fatman032/programmarr/issues
     about: >
-      For "how do I..." and setup problems, please start a Discussion rather than
-      an Issue — it keeps the tracker focused on confirmed bugs.
+      For "how do I..." and setup problems, use "Blank issue" below and describe your
+      setup (Programmarr and Tunarr versions, Plex or Jellyfin).
