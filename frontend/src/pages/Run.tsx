@@ -198,17 +198,61 @@ function SetupStep({ setup, onChange, onDone, onNuke }: {
   const [checkedNums, setCheckedNums] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // Programmarr's channels (channels.json) with their server; null until read (or if it can't be).
+  // A Nuke wipes only these — and with both servers set up, only this server's.
+  const [managed, setManaged] = useState<{ number: number; server?: 'plex' | 'jellyfin' }[] | null>(null);
+  const otherName = setup.server === 'jellyfin' ? 'Plex' : 'Jellyfin';
+  const defaultServer = hasJellyfin && !hasPlex ? 'jellyfin' : 'plex';   // an untagged channel's
+  // The other server's channel numbers — kept only when both servers are set up.
+  const otherNums = bothServers
+    ? new Set((managed ?? []).filter(c => (c.server ?? defaultServer) !== setup.server).map(c => c.number))
+    : new Set<number>();
+  // Channels not managed by Programmarr (the backend decides: no channels.json entry on that number
+  // carrying the channel's name). A Nuke always keeps them — and so the whole number.
+  const [unmanaged, setUnmanaged] = useState<{ number: number | null; name: string }[]>([]);
+  const orphanNums = new Set(unmanaged.map(c => c.number).filter((n): n is number => typeof n === 'number'));
+  const keptNums = new Set([...otherNums, ...orphanNums]);
+  // Nuke starts one past the highest kept channel (never fills gaps), else 1.
+  const nukeStart = keptNums.size > 0 ? Math.max(...keptNums) + 1 : 1;
+  // What a Nuke wipes and keeps, among the channels in Tunarr.
+  const wipedCount = tunarrChannels.filter(c => !keptNums.has(c.number)).length;   // = all minus the two below
+  const keptOtherCount = bothServers ? tunarrChannels.filter(c => otherNums.has(c.number) && !orphanNums.has(c.number)).length : 0;
+  const orphanCount = unmanaged.length;
+  // One server set up: the disconnected server's channels are wiped too (named on the card).
+  const disconnected = hasPlex && !hasJellyfin ? 'jellyfin' : !hasPlex && hasJellyfin ? 'plex' : null;
+  const disconnectedCount = disconnected
+    ? tunarrChannels.filter(t => (managed ?? []).some(c => c.number === t.number && (c.server ?? defaultServer) === disconnected)).length
+    : 0;
+  const plural = (n: number, word: string) => `${n} ${word}${n !== 1 ? 's' : ''}`;
+  const orphanNote = orphanCount > 0
+    ? ` ${plural(orphanCount, 'channel')} not managed by Programmarr ${orphanCount !== 1 ? 'are' : 'is'} kept.`
+    : '';
+  const nukeDesc = bothServers
+    ? `Wipe this server's (${serverName}) channels and build fresh from #${nukeStart}. Your ${otherName} channels are kept.${orphanNote}`
+    : `Wipe your ${plural(wipedCount, 'Programmarr channel')}`
+      + (disconnectedCount > 0 ? ` (including ${plural(disconnectedCount, `${disconnected === 'jellyfin' ? 'Jellyfin' : 'Plex'} channel`)})` : '')
+      + ` and build fresh from #${nukeStart}.${orphanNote}`;
 
   // Edit mode: start = highest kept channel + 1 (no rounding).
-  // Nuke mode: start = 1.
+  // Nuke mode: one past the highest channel a Nuke keeps (see nukeStart).
   function calcStart(mode: 'nuke' | 'edit', checked: Set<number>): number {
-    if (mode === 'nuke' || checked.size === 0) return 1;
+    if (mode === 'nuke') return nukeStart;
+    if (checked.size === 0) return 1;
     return Math.max(...checked) + 1;
   }
+
+  // Switching the server (or the channel list arriving) moves the Nuke start. Also watches
+  // setup.start, so whichever request finishes first, the start ends at the right number.
+  useEffect(() => {
+    if (setup.mode === 'nuke' && setup.start !== nukeStart) onChange({ start: nukeStart });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setup.mode, nukeStart, setup.start]);
 
   useEffect(() => {
     Promise.all([
       api.getConfigStatus().then(s => setHasTmdb(s.has_tmdb)).catch(() => {}),
+      api.getChannels().then(f => setManaged((f.channels ?? []).filter(c => typeof c.number === 'number'))).catch(() => {}),
+      api.getUnmanagedChannels().then(r => setUnmanaged(r.channels)).catch(() => {}),
       api.getTunarrChannels().then(chs => {
         const sorted = [...chs].sort((a, b) => a.number - b.number);
         setTunarrChannels(sorted);
@@ -216,7 +260,10 @@ function SetupStep({ setup, onChange, onDone, onNuke }: {
         setCheckedNums(all);
         // Default to Edit if there are existing channels, Nuke if starting fresh.
         const defaultMode: 'nuke' | 'edit' = sorted.length > 0 ? 'edit' : 'nuke';
-        onChange({ mode: defaultMode, protectedNums: [...all], start: calcStart(defaultMode, all) });
+        // Nuke's start is left to the effect above (it needs channels.json, which may load later).
+        onChange(defaultMode === 'edit'
+          ? { mode: defaultMode, protectedNums: [...all], start: calcStart(defaultMode, all) }
+          : { mode: defaultMode, protectedNums: [...all] });
       }).catch(() => {}),
     ]).finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -253,6 +300,23 @@ function SetupStep({ setup, onChange, onDone, onNuke }: {
 
   return (
     <Stack gap="lg">
+      {/* Server: only when both are set up — every channel plays from one of them. Asked first:
+          the Nuke card's text and start number depend on it. */}
+      {bothServers && (
+        <Card withBorder p="md">
+          <Text fw={700} mb={4}>Which server are these channels for?</Text>
+          <Text size="xs" c="dimmed" mb="sm">
+            Each channel plays from one server. The library scan, the Planner and collections use only this one.
+            Either way the channels show up in both Plex and Jellyfin Live TV.
+          </Text>
+          <SegmentedControl
+            value={setup.server}
+            onChange={(v) => onChange({ server: v as 'plex' | 'jellyfin' })}
+            data={[{ value: 'plex', label: 'Plex' }, { value: 'jellyfin', label: 'Jellyfin (beta)' }]}
+          />
+        </Card>
+      )}
+
       {/* Primary binary: Nuke vs Edit */}
       {!loading && tunarrChannels.length > 0 && (
         <Card withBorder p="md">
@@ -261,7 +325,7 @@ function SetupStep({ setup, onChange, onDone, onNuke }: {
             <ModeCard
               icon={<IconX size={22} />}
               title="🧨 Nuke and start over"
-              desc="Wipe all managed channels and build fresh from 1. Your Planner picks are kept."
+              desc={nukeDesc}
               active={setup.mode === 'nuke'}
               onClick={() => setMode('nuke')}
             />
@@ -278,22 +342,6 @@ function SetupStep({ setup, onChange, onDone, onNuke }: {
               New channels will be numbered from #{setup.start} (above your existing {checkedCount} channels).
             </Text>
           )}
-        </Card>
-      )}
-
-      {/* Server: only when both are set up — every channel plays from one of them */}
-      {bothServers && (
-        <Card withBorder p="md">
-          <Text fw={700} mb={4}>Which server are these channels for?</Text>
-          <Text size="xs" c="dimmed" mb="sm">
-            Each channel plays from one server. The library scan, the Planner and collections use only this one.
-            Either way the channels show up in both Plex and Jellyfin Live TV.
-          </Text>
-          <SegmentedControl
-            value={setup.server}
-            onChange={(v) => onChange({ server: v as 'plex' | 'jellyfin' })}
-            data={[{ value: 'plex', label: 'Plex' }, { value: 'jellyfin', label: 'Jellyfin (beta)' }]}
-          />
         </Card>
       )}
 
@@ -398,9 +446,17 @@ function SetupStep({ setup, onChange, onDone, onNuke }: {
       {(!isEdit || tunarrChannels.length === 0) && !loading && tunarrChannels.length > 0 && (
         <Card withBorder p="md">
           <Text fw={700} mb="sm">Existing Tunarr channels</Text>
-          <Text size="sm" c="dimmed">
-            All {tunarrChannels.length} existing channel{tunarrChannels.length !== 1 ? 's' : ''} will be wiped and rebuilt from scratch.
-          </Text>
+          {keptOtherCount + orphanCount > 0 ? (
+            <Text size="sm" c="dimmed">
+              {plural(wipedCount, 'existing channel')} will be wiped and rebuilt from scratch. Kept:{' '}
+              {[keptOtherCount > 0 && `your ${plural(keptOtherCount, `${otherName} channel`)}`,
+                orphanCount > 0 && `${plural(orphanCount, 'channel')} not managed by Programmarr`].filter(Boolean).join(', ')}.
+            </Text>
+          ) : (
+            <Text size="sm" c="dimmed">
+              All {plural(tunarrChannels.length, 'existing channel')} will be wiped and rebuilt from scratch.
+            </Text>
+          )}
         </Card>
       )}
 
@@ -2119,8 +2175,25 @@ function DeployStep({ setup }: { setup: SetupState }) {
     if (Object.entries(createNums).some(([other, m]) => other !== name && m === n)) return 'picked twice';
     return null;
   }
+  // A Nuke keeps channels not managed by Programmarr (in Tunarr, not in channels.json) and, with
+  // both servers set up, the other server's channels. A new channel can't use their numbers — the
+  // backend refuses that (409), so check it here too. managed is null until channels.json is read.
+  const [managed, setManaged] = useState<{ number: number; server?: 'plex' | 'jellyfin' }[] | null>(null);
+  useEffect(() => {
+    api.getChannels().then(f => setManaged((f.channels ?? []).filter(c => typeof c.number === 'number'))).catch(() => {});
+  }, []);
+  const defaultServer = hasJellyfin && !hasPlex ? 'jellyfin' : 'plex';
+  const otherServerNums = hasPlex && hasJellyfin
+    ? (managed ?? []).filter(c => (c.server ?? defaultServer) !== setup.server).map(c => c.number)
+    : [];
+  const [unmanaged, setUnmanaged] = useState<number[]>([]);
+  useEffect(() => {
+    api.getUnmanagedChannels().then(r => setUnmanaged(r.channels.map(c => c.number).filter((n): n is number => typeof n === 'number'))).catch(() => {});
+  }, []);
+  const orphanNums = [...new Set(unmanaged)];
   const protectedNums = setup.protectedNums;
-  const effectiveProtected = new Set(protectedNums);
+  const effectiveProtected = new Set([...protectedNums, ...otherServerNums, ...orphanNums]);
+  const otherServerName = setup.server === 'jellyfin' ? 'Plex' : 'Jellyfin';
   const activeDeployNums = new Set(channelSels.filter(s => s.include).map(s => s.deployNumber));
   const conflictNums = new Set([...effectiveProtected].filter(n => activeDeployNums.has(n)));
 
@@ -2565,7 +2638,15 @@ function DeployStep({ setup }: { setup: SetupState }) {
         </Group>
         <Text size="sm" c="dimmed" mb="md">
           We verified every title in your lineup exists in your library — no changes have been made yet.
-          {protectedNums.length > 0 && <Text span c="blue"> {protectedNums.length} existing channel{protectedNums.length !== 1 ? 's' : ''} will be kept.</Text>}
+          {effectiveProtected.size > 0 && (
+            <Text span c="blue">
+              {' '}{effectiveProtected.size} existing channel{effectiveProtected.size !== 1 ? 's' : ''} will be kept
+              {(otherServerNums.length > 0 || orphanNums.length > 0) && ` (including ${[
+                otherServerNums.length > 0 && `${otherServerNums.length} on your ${otherServerName} server`,
+                orphanNums.length > 0 && `${orphanNums.length} not managed by Programmarr`,
+              ].filter(Boolean).join(', ')})`}.
+            </Text>
+          )}
         </Text>
 
         {probing && <TerminalOutput lines={probeLines} done={false} success={false} />}
@@ -2651,6 +2732,15 @@ function DeployStep({ setup }: { setup: SetupState }) {
                     )}
                     {(preview.other_server?.length ?? 0) > 0 && (
                       <PreviewBucket label="on your other server (untouched)" channels={preview.other_server!} color="dimmed" symbol="·" />
+                    )}
+                    {(preview.unmanaged?.length ?? 0) > 0 && (
+                      <PreviewBucket label="not managed by Programmarr (kept)" channels={preview.unmanaged!} color="dimmed" symbol="·" />
+                    )}
+                    {preview.unmanaged_unreadable && (
+                      <Alert color="yellow" variant="light" icon={<IconAlertCircle size={16} />}>
+                        Couldn't read Tunarr's channel list, so the channels not managed by Programmarr can't be found.
+                        The Nuke will refuse to run until Tunarr can be read — check that it's running, then Refresh.
+                      </Alert>
                     )}
                     {preview.create.length === 0 && preview.update.length === 0 && preview.delete.length === 0 && (
                       <Text size="sm" c="dimmed">Nothing to do — lineup is already deployed.</Text>

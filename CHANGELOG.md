@@ -73,6 +73,37 @@ All notable changes to Programmarr are documented here. This project follows
     "Deleted".
   Nuke's channel-list save is all-at-once too.
 
+- **Nuke no longer deletes channels made directly in Tunarr** (#24). A Nuke deleted every channel
+  in Tunarr, including ones you made there yourself (shown as "Not managed by Programmarr"). It
+  now wipes only Programmarr's own channels and keeps those. A channel counts as Programmarr's
+  only if its number and name match Programmarr's record (or a rename saved in the editor), so a
+  channel that was replaced or renamed in Tunarr is kept too, and Programmarr drops its
+  out-of-date record (the log says so). If Tunarr's channel list can't be read, the Nuke is
+  refused and nothing is deleted, because Programmarr can't tell which channels are its own. The
+  preview before a Nuke now lists every channel it deletes (it used to call channels the Planner
+  hadn't built "untouched", though a Nuke deleted them) and the channels it keeps.
+
+- **Nuke numbers new channels above the ones it keeps** (#24). A Nuke numbered from #1, on top
+  of any channel it kept. With Plex and Jellyfin both set up it numbered on top of the other
+  server's channels, and the card said "Wipe all". Now:
+  - the Nuke starts one past the highest channel it keeps (channels not managed by Programmarr,
+    plus the other server's when both are set up), or #1 if it keeps none. Gaps aren't filled. The
+    start changes when you switch the server, and it's used by the Planner lineup and by "Just my
+    collections";
+  - the card says what's wiped and what's kept, e.g. "Wipe your 9 Programmarr channels and build
+    fresh from #11. 1 channel not managed by Programmarr is kept." With both servers set up:
+    "Wipe this server's (Plex) channels and build fresh from #N. Your Jellyfin channels are
+    kept.";
+  - "Which server?" is asked first, above the Nuke / Add-edit choice;
+  - the deploy screen counts kept channels, marks a new channel on one of their numbers as a
+    conflict, and greys out Deploy until it's renumbered;
+  - the check before deploying no longer lists kept channels as "Would delete";
+  - if a new channel still uses a kept number, the deploy is refused before anything changes,
+    and Programmarr's record of a kept channel is never replaced by a new one.
+  With only one server set up, a Nuke wipes all of Programmarr's channels, including any made
+  for a server that's no longer set up (the card says how many, e.g. "including 4 Jellyfin
+  channels"). The other server's channels are only kept while both servers are set up.
+
 ### Changed
 
 - **Build Channels drops its record of a channel that's been replaced in Tunarr** (#6). When it

@@ -8,6 +8,14 @@ channels.json (the deployed record) instead of channels.draft.json (what compose
 import asyncio
 import json
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def no_orphans(pr, monkeypatch):
+    """Tunarr's channel list read: no channels made outside Programmarr (see test_nuke_other_server)."""
+    monkeypatch.setattr(pr, "_unmanaged_channels", lambda: ("ok", [], set()))
+
 
 async def _collect(pr, **kwargs):
     """Call run_probe and drain its StreamingResponse (the fake _locked_stream is a no-op)."""

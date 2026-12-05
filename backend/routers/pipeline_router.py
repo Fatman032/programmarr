@@ -2194,13 +2194,37 @@ async def run_probe(from_channel: Optional[str] = Query(None), protected: str = 
     # deploy-selective pushes, so the probe must read the same file. Fall back to
     # create.py's default (channels.json) when there's no draft.
     args = ["--probe"]
+    probe_file = "channels.json"
     if (DATA_DIR / "channels.draft.json").exists():
-        args += ["--json", "channels.draft.json"]
+        probe_file = "channels.draft.json"
+        args += ["--json", probe_file]
     if from_channel:
         args += ["--from", from_channel]
-    if protected:
-        # Keep the "would delete" preview honest in keep-mode (protected channels survive).
-        args += ["--protect", protected]
+    # Keep the "would delete" preview honest: protected channels survive, and so do the other
+    # server's channels when both are connected (deploy-selective protects them the same way).
+    # Channels not managed by Programmarr survive a Nuke too (see _unmanaged_channels).
+    status, unmanaged, _stale = await asyncio.to_thread(_unmanaged_channels)
+    if status != "ok":
+        reason = _TUNARR_NOT_SET_UP if status == "not_set_up" else _TUNARR_LIST_UNREADABLE
+
+        async def refused():
+            yield f"data: {json.dumps({'type': 'line', 'text': 'ERROR: ' + reason})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'returncode': 1})}\n\n"
+        return _sse(refused())
+    orphans = {c["number"] for c in unmanaged}
+    try:
+        with open(DATA_DIR / probe_file, encoding="utf-8") as f:
+            probe_data = json.load(f)
+    except (OSError, ValueError):
+        probe_data = {}
+    keep: set[int] = _other_server_numbers(_run_server(probe_data if isinstance(probe_data, dict) else {})) | orphans
+    for n in (protected if isinstance(protected, str) else "").split(","):
+        try:
+            keep.add(int(n.strip()))
+        except ValueError:
+            pass
+    if keep:
+        args += ["--protect", ",".join(str(n) for n in sorted(keep))]
     return _sse(_locked_stream("create.py", args, "probe"))
 
 
@@ -2253,6 +2277,89 @@ def _split_by_server(channels: list[dict], server: str) -> tuple[list[dict], lis
     return mine, [c for c in channels if c not in mine]
 
 
+def _saved_channels() -> list[dict]:
+    """channels.json's channels ([] when it's missing or can't be read)."""
+    try:
+        with open(DATA_DIR / "channels.json", encoding="utf-8") as f:
+            saved = json.load(f).get("channels", [])
+    except (OSError, ValueError, AttributeError):
+        saved = []
+    return [c for c in saved if isinstance(c, dict)] if isinstance(saved, list) else []
+
+
+def _both_servers_connected(cfg: dict | None = None) -> bool:
+    """Plex and Jellyfin both set up — the same test as /config/status's "servers"."""
+    cfg = _load_config() if cfg is None else cfg
+    has_plex = bool(cfg.get("plex_servers") or (cfg.get("plex_url") and cfg.get("plex_token")))
+    has_jellyfin = bool(cfg.get("jellyfin_url") and cfg.get("jellyfin_api_key"))
+    return has_plex and has_jellyfin
+
+
+def _other_server_numbers(server: str) -> set[int]:
+    """The channel numbers of the OTHER server's channels in channels.json — with both servers
+    connected, a run for `server` keeps them: never deleted (probe and deploy-selective protect
+    them), never reused by a new channel (deploy-selective refuses with 409). Empty when only one
+    server is connected: then a Nuke wipes every managed channel, the disconnected server's too."""
+    if not _both_servers_connected():
+        return set()
+    _, other = _split_by_server(_saved_channels(), server)
+    return {c["number"] for c in other if isinstance(c.get("number"), int)}
+
+
+def _unmanaged_channels() -> tuple[str, list[dict], set[int]]:
+    """Tunarr's channels that aren't Programmarr's, from ONE read of Tunarr's channel list.
+
+    Returns (status, unmanaged, stale):
+      status    "ok", "not_set_up" (no Tunarr address) or "unreadable" (the list can't be read —
+                then nobody can tell which channels are Programmarr's, so a Nuke must not run).
+      unmanaged [{"number", "name"}] — Tunarr channels not managed by Programmarr: no channels.json
+                entry on that number carries the channel's name (channel_engine.guard_names: its
+                name or a pending rename). A Nuke keeps them, and so every channel on their numbers
+                (create.py deletes by number).
+      stale     numbers that hold an unmanaged channel and no channel matching a record — the
+                channels.json record there is out of date (Tunarr has a different channel), so a
+                Nuke's reconcile drops it, like Build Channels drops a mismatched record.
+    """
+    cfg = _load_config()
+    tunarr_url = (cfg.get("tunarr_url") or "").rstrip("/")
+    if not tunarr_url:
+        return "not_set_up", [], set()
+    channel_engine.set_tunarr_auth_from_config(cfg)
+    live = channel_engine.read_channels(tunarr_url)
+    if live is None:
+        return "unreadable", [], set()
+    records: dict[int, list[dict]] = {}
+    for entry in _saved_channels():
+        if isinstance(entry.get("number"), int):
+            records.setdefault(entry["number"], []).append(entry)
+    unmanaged, matched_numbers = [], set()
+    for ch in live:
+        n = ch.get("number") if isinstance(ch, dict) else None
+        if not isinstance(n, int):
+            continue
+        if any(channel_engine.name_matches(ch.get("name"), channel_engine.guard_names(e)) for e in records.get(n, [])):
+            matched_numbers.add(n)
+        else:
+            unmanaged.append({"number": n, "name": ch.get("name", "")})
+    unmanaged.sort(key=lambda c: c["number"])
+    stale = {c["number"] for c in unmanaged if c["number"] in records and c["number"] not in matched_numbers}
+    return "ok", unmanaged, stale
+
+
+_TUNARR_NOT_SET_UP = "Tunarr isn't set up. Add its address in Settings, then try again."
+_TUNARR_LIST_UNREADABLE = ("Couldn't read Tunarr's channel list, so nothing was changed. A Nuke keeps the "
+                           "channels not managed by Programmarr and needs that list to find them. Check that "
+                           "Tunarr is running and reachable, then try again.")
+
+
+@router.get("/pipeline/unmanaged-channels")
+def unmanaged_channels():
+    """The Tunarr channels a Nuke keeps because Programmarr doesn't manage them (see
+    _unmanaged_channels). {"readable": false} when Tunarr isn't set up or its list can't be read."""
+    status, unmanaged, _stale = _unmanaged_channels()
+    return {"readable": status == "ok", "channels": unmanaged}
+
+
 def _write_json_atomic(path: Path, data) -> None:
     """Write JSON to `path` all at once: a temp file in the same folder, then os.replace.
 
@@ -2282,7 +2389,8 @@ def _write_json_atomic(path: Path, data) -> None:
         raise
 
 
-def _reconcile_channels_json(protected_numbers: list[int], server: str | None = None) -> None:
+def _reconcile_channels_json(protected_numbers: list[int], server: str | None = None,
+                             stale_numbers: set[int] | None = None) -> list[str]:
     """Write channels.json to mirror what create.py ACTUALLY pushed, then clear staging files.
 
     The deployed set is deploy_temp.json — the selected, number-remapped subset that
@@ -2290,6 +2398,11 @@ def _reconcile_channels_json(protected_numbers: list[int], server: str | None = 
     the draft may still contain channels the user DESELECTED and pre-remap numbers.
       wipe (no protected) -> channels.json = deployed set.
       keep (protected)    -> channels.json = existing protected entries merged with deployed set.
+    A kept entry is never overwritten: a new channel on a kept number (deploy-selective refuses
+    that with 409; this is the backstop) is left out of channels.json and managed_names.
+    `stale_numbers`: protected only because Tunarr has a channel there that isn't the record's
+    (_unmanaged_channels) — the out-of-date record on such a number is dropped, not kept.
+    Returns one warning message per channel left out or record dropped.
     Called ONLY after a successful create.py run.
     """
     deployed_path = DATA_DIR / "deploy_temp.json"
@@ -2299,6 +2412,8 @@ def _reconcile_channels_json(protected_numbers: list[int], server: str | None = 
     with open(deployed_path, encoding="utf-8") as f:
         deployed = json.load(f)
     deployed_channels = deployed.get("channels", [])
+    warnings: list[str] = []
+    stale = set(stale_numbers or ())
 
     if protected_numbers:
         protected = set(protected_numbers)
@@ -2307,9 +2422,24 @@ def _reconcile_channels_json(protected_numbers: list[int], server: str | None = 
                 existing = json.load(f).get("channels", [])
         except FileNotFoundError:
             existing = []
-        by_num = {c["number"]: c for c in existing if c.get("number") in protected}
+        by_num = {}
+        for c in existing:
+            n = c.get("number")
+            if n in stale:
+                warnings.append(f"Dropped Programmarr's record of #{n} '{c.get('name', '')}': Tunarr has a "
+                                "different channel there (not managed by Programmarr), which was kept")
+            elif n in protected:
+                by_num[n] = c
+        written = []
         for c in deployed_channels:
-            by_num[c["number"]] = c  # just-deployed wins on collision
+            if c.get("number") in by_num or c.get("number") in stale:
+                # A kept channel's record wins: never overwrite it with a new one on its number.
+                warnings.append(f"#{c.get('number')} {c.get('name', '')} is on a kept channel number, so it was "
+                                "not saved to channels.json (it may still be in Tunarr — check the Channels page)")
+                continue
+            by_num[c["number"]] = c
+            written.append(c)
+        deployed_channels = written
         out = {**deployed, "channels": sorted(by_num.values(), key=lambda c: c["number"])}
     else:
         out = deployed
@@ -2339,9 +2469,11 @@ def _reconcile_channels_json(protected_numbers: list[int], server: str | None = 
     for p in (draft_path, deployed_path):
         if p.exists():
             p.unlink()
+    return warnings
 
 
-async def _deploy_and_reconcile(args: list[str], protected_numbers: list[int], server: str | None = None):
+async def _deploy_and_reconcile(args: list[str], protected_numbers: list[int], server: str | None = None,
+                                stale_numbers: set[int] | None = None):
     """Stream create.py; reconcile channels.json from the deployed set on success.
 
     Reconcile runs BEFORE forwarding the terminal 'done' event so any client
@@ -2356,10 +2488,15 @@ async def _deploy_and_reconcile(args: list[str], protected_numbers: list[int], s
                 payload = None
             if payload and payload.get("type") == "done" and payload.get("returncode") == 0:
                 try:
-                    _reconcile_channels_json(protected_numbers, server)
+                    for warning in _reconcile_channels_json(protected_numbers, server, stale_numbers):
+                        yield f"data: {json.dumps({'type': 'line', 'text': 'WARNING: ' + warning})}\n\n"
                 except Exception as e:
                     yield f"data: {json.dumps({'type': 'line', 'text': f'WARNING: reconcile failed: {e}'})}\n\n"
         yield chunk
+
+
+def _numbers_text(numbers: list[int]) -> str:
+    return f"Channel number{'s' if len(numbers) > 1 else ''} " + ", ".join(f"#{n}" for n in numbers)
 
 
 @router.post("/pipeline/deploy-selective")
@@ -2380,14 +2517,31 @@ async def run_deploy_selective(req: DeployRequest):
     run_server = _run_server(data)
     data["channels"] = new_channels
 
-    # A rebuild for one server never deletes the other server's channels, whatever is ticked.
-    try:
-        with open(DATA_DIR / "channels.json", encoding="utf-8") as f:
-            saved = json.load(f).get("channels", [])
-    except (FileNotFoundError, ValueError):
-        saved = []
-    _, other_server = _split_by_server(saved, run_server)
-    protected = sorted(set(req.protected_numbers) | {c["number"] for c in other_server if c.get("number") is not None})
+    # A Nuke only wipes Programmarr's own channels: channels made directly in Tunarr (no
+    # channels.json entry) are kept, and so are the other server's when both are connected. A new
+    # channel can't take one of their numbers (Tunarr would have two on it, and a kept channel's
+    # record would be lost). Without Tunarr's channel list the orphans are unknown: refuse.
+    status, unmanaged, stale = await asyncio.to_thread(_unmanaged_channels)
+    if status == "not_set_up":
+        raise HTTPException(400, _TUNARR_NOT_SET_UP)
+    if status != "ok":
+        raise HTTPException(502, _TUNARR_LIST_UNREADABLE)
+    orphans = {c["number"] for c in unmanaged}
+    other_numbers = _other_server_numbers(run_server)
+    new_numbers = {ch.get("number") for ch in new_channels}
+    problems = []
+    other_clash = sorted(n for n in new_numbers & other_numbers)
+    if other_clash:
+        other_name = "Plex" if run_server == "jellyfin" else "Jellyfin"
+        problems.append(f"{_numbers_text(other_clash)} {'are' if len(other_clash) > 1 else 'is'} "
+                        f"kept for your {other_name} channels.")
+    orphan_clash = sorted(n for n in new_numbers & orphans if n not in other_numbers)
+    if orphan_clash:
+        problems.append(f"{_numbers_text(orphan_clash)} {'are channels' if len(orphan_clash) > 1 else 'is a channel'} "
+                        "in Tunarr not managed by Programmarr, which a Nuke keeps.")
+    if problems:
+        raise HTTPException(409, " ".join(problems) + " Pick different numbers for the new channels.")
+    protected = sorted(set(req.protected_numbers) | other_numbers | orphans)
 
     temp_path = DATA_DIR / "deploy_temp.json"
     with open(temp_path, "w", encoding="utf-8") as f:
@@ -2398,7 +2552,7 @@ async def run_deploy_selective(req: DeployRequest):
         args.append("--no-delete")
     if protected:
         args += ["--protect", ",".join(str(n) for n in protected)]
-    return _sse(_deploy_and_reconcile(args, protected, run_server))
+    return _sse(_deploy_and_reconcile(args, protected, run_server, stale_numbers=stale))
 
 
 @router.get("/pipeline/draft")
@@ -2532,9 +2686,11 @@ def deploy_preview(req: DeployPreviewRequest = DeployPreviewRequest()):
     consistent with how surgical-deploy actually targets updates.
 
     For **nuke** mode: reflects what a wipe-and-rebuild would do — everything in the
-    draft is in the "create" bucket; all currently-deployed managed channels are in
-    the "delete" bucket (they will be wiped and recreated from scratch).  Foreign
-    (hand-authored) channels are listed in "foreign" as always.
+    draft is in the "create" bucket; every channels.json record of this run's server (and,
+    with one server connected, the disconnected server's) is in "delete", except on a number
+    that holds a channel not managed by Programmarr. "foreign" is empty; "unmanaged" lists
+    the Tunarr channels not managed by Programmarr (kept), and "unmanaged_unreadable" is true
+    when Tunarr's channel list couldn't be read (the Nuke itself will then refuse).
     """
     desired, deployed, prior_managed, other_server, _server = _load_deploy_inputs()
 
@@ -2543,25 +2699,28 @@ def deploy_preview(req: DeployPreviewRequest = DeployPreviewRequest()):
 
     if req.mode == "nuke":
         # Nuke preview: honest about what wipe-and-rebuild does.
-        # All draft channels will be (re)created; all managed deployed channels will
-        # be deleted first.  Foreign channels are untouched.
-        deployed_by_name = {(ch.get("name") or "").strip().lower(): ch for ch in deployed}
+        # All draft channels will be (re)created; the managed channels are deleted first.
         create_items = [_entry(ch) for ch in desired]
-        delete_items = []
-        foreign_items = []
-        for ch in deployed:
-            name_key = (ch.get("name") or "").strip().lower()
-            if name_key in prior_managed:
-                delete_items.append(_entry(ch))
-            else:
-                foreign_items.append(_entry(ch))
+        foreign_items: list[dict] = []
+        # A Nuke wipes every managed channel (every channels.json record of this server — whether
+        # or not the Planner built it), except on a number that holds a channel not managed by
+        # Programmarr: that number is kept whole.
+        status, unmanaged, _stale = _unmanaged_channels()
+        kept_numbers = {c["number"] for c in unmanaged}
+        if not _both_servers_connected():
+            # One server connected: a Nuke wipes the disconnected server's channels too.
+            deployed = deployed + other_server
+            other_server = []
+        delete_items = [_entry(ch) for ch in deployed if ch.get("number") not in kept_numbers]
         return {
             "create": create_items,
             "update": [],
             "delete": delete_items,
             "unchanged": [],
-            "foreign": foreign_items,
+            "foreign": foreign_items,   # always empty for a Nuke: unmanaged channels are listed below
             "other_server": [_entry(ch) for ch in other_server],   # kept: the other server's channels
+            "unmanaged": unmanaged,   # kept: in Tunarr, not managed by Programmarr
+            "unmanaged_unreadable": status != "ok",   # Tunarr's list couldn't be read: the Nuke will refuse
         }
 
     # Edit mode: surgical classify.

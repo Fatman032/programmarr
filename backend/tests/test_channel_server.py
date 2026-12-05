@@ -347,10 +347,11 @@ def test_a_plex_run_still_updates_and_removes_its_own_channels(run_both):
 def test_a_jellyfin_full_rebuild_keeps_every_plex_channel(run_both, monkeypatch):
     """A full rebuild deletes every channel not ticked to keep — never the other server's."""
     seen = {}
-    async def fake_deploy(args, protected, server=None):
+    async def fake_deploy(args, protected, server=None, stale_numbers=None):
         seen.update(args=args, protected=protected, server=server)
         yield ""
     monkeypatch.setattr(run_both, "_deploy_and_reconcile", fake_deploy)
+    monkeypatch.setattr(run_both, "_unmanaged_channels", lambda: ("ok", [], set()))   # Tunarr read: no orphans
     _draft(run_both, "jellyfin", [{"number": 10, "name": "Fish", "server": "jellyfin", "content": ["X"]}])
     import asyncio
     resp = asyncio.run(run_both.run_deploy_selective(run_both.DeployRequest(

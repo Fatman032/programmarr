@@ -175,6 +175,8 @@ export const api = {
     req<{ ok: boolean }>(`/pipeline/planner-state${server ? `?server=${server}` : ''}`, { method: 'DELETE' }),
 
   // ── Deploy preview (diff without Tunarr writes) ──
+  /** Tunarr channels not managed by Programmarr (a Nuke keeps them). readable=false: Tunarr's list couldn't be read. */
+  getUnmanagedChannels: () => req<{ readable: boolean; channels: DeployPreviewChannel[] }>('/pipeline/unmanaged-channels'),
   deployPreview: (mode: 'edit' | 'nuke') =>
     req<DeployPreviewResult>('/pipeline/deploy-preview', {
       method: 'POST',
@@ -486,6 +488,10 @@ export interface DeployPreviewResult {
   foreign: DeployPreviewChannel[];
   /** The other server's channels (beta): a run for one server never touches them. */
   other_server?: DeployPreviewChannel[];
+  /** Nuke only: Tunarr channels not managed by Programmarr — kept. */
+  unmanaged?: DeployPreviewChannel[];
+  /** Nuke only: Tunarr's channel list couldn't be read (the Nuke will refuse). */
+  unmanaged_unreadable?: boolean;
 }
 
 // ── SSE streaming ──────────────────────────────────────────────────────────────

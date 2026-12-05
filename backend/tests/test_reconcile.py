@@ -53,8 +53,9 @@ def test_keep_mode_merges_protected_and_deployed(pr):
     assert 20 not in by_num, "non-protected old entry must be gone"
 
 
-def test_keep_mode_deployed_wins_on_collision(pr):
-    """If protected and deployed share a number, deployed wins."""
+def test_keep_mode_kept_record_wins_on_collision(pr):
+    """If protected and deployed share a number, the kept record stays (#24) and the new
+    channel is reported as left out."""
     _write(pr, "channels.json", [
         {"number": 10, "name": "Old Name", "content": []},
     ])
@@ -62,10 +63,11 @@ def test_keep_mode_deployed_wins_on_collision(pr):
         {"number": 10, "name": "New Name", "content": ["A"]},
     ])
 
-    pr._reconcile_channels_json([10])
+    skipped = pr._reconcile_channels_json([10])
 
     result = _read(pr, "channels.json")
-    assert result["channels"][0]["name"] == "New Name"
+    assert result["channels"][0]["name"] == "Old Name"
+    assert len(skipped) == 1 and skipped[0].startswith("#10 New Name is on a kept channel number")
 
 
 def test_keep_mode_missing_channels_json_is_ok(pr):

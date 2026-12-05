@@ -132,8 +132,8 @@ def test_edit_preview_unchanged_only(pr):
 # ── Nuke mode ─────────────────────────────────────────────────────────────────
 
 def test_nuke_preview_all_create_and_managed_delete(pr):
-    """Nuke mode: all draft channels are "create"; all managed-deployed are "delete";
-    foreign channels (not in prior_managed) go to "foreign"; no update or unchanged.
+    """Nuke mode: all draft channels are "create"; every channels.json record is "delete";
+    no update or unchanged.
     """
     deployed = [
         _ch("Old Channel A", 1),   # managed (prior_managed)
@@ -163,14 +163,13 @@ def test_nuke_preview_all_create_and_managed_delete(pr):
     assert result["update"] == []
     assert result["unchanged"] == []
 
-    # All managed-deployed channels will be deleted.
-    assert len(result["delete"]) == 2
+    # Every channels.json record is deleted by a Nuke — also one the Planner didn't build
+    # (#24: the preview used to call it "untouched").
     delete_names = {c["name"] for c in result["delete"]}
-    assert delete_names == {"Old Channel A", "Old Channel B"}
-
-    # Foreign channel (not managed) is untouched.
-    assert len(result["foreign"]) == 1
-    assert result["foreign"][0]["name"] == "Hand Authored"
+    assert delete_names == {"Old Channel A", "Old Channel B", "Hand Authored"}
+    assert result["foreign"] == []
+    # No Tunarr set up in this test: the kept list can't be read, and the preview says so.
+    assert result["unmanaged"] == [] and result["unmanaged_unreadable"] is True
 
 
 def test_nuke_preview_no_deployed(pr):

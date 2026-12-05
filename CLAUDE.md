@@ -215,7 +215,8 @@ in `config.json`. An absent or empty `channel_order` key falls back to the canon
 Old configs with `channel_blocks` (sizes) are silently ignored — no crash.
 
 **Fresh deploys** start at channel 1; keeping existing channels rounds the start up above the
-highest kept one. All three generators (`/pipeline/compose`, the LLM prompt, `generate_no_ai`)
+highest kept one. A Nuke starts one past the highest channel it keeps (channels not managed by
+Programmarr, plus the other server's when both are connected), else 1 (see Run.tsx below). All three generators (`/pipeline/compose`, the LLM prompt, `generate_no_ai`)
 call `channel_blocks.resolve_order` + `channel_blocks.assign_numbers` — single source of truth.
 
 ## channels.json Schema
@@ -393,8 +394,29 @@ AI" toggle is on; Collections only if opted in.
 
 **Durable rules (these outlive any refactor of the step components):**
 - **Deploy mode is a binary chosen on the Setup screen:**
-  - **🧨 Nuke** — wipe all managed channels, numbers from 1. Uses the `deploy-selective` path
-    (create.py wipe+rebuild). **Nuke only affects deploy behavior — it does NOT reset Planner picks.**
+  - **🧨 Nuke** — wipe all managed channels (those in `channels.json`) and build fresh. Uses the
+    `deploy-selective` path (create.py wipe+rebuild). **Nuke only affects deploy behavior — it does
+    NOT reset Planner picks.** What it keeps (passed to create.py as `--protect`; the CLI itself is
+    unchanged): **channels not managed by Programmarr** always — `_unmanaged_channels`, one read of
+    Tunarr's channel list: a Tunarr channel is managed only if a `channels.json` entry on its number
+    carries its name (`guard_names`, so a pending rename counts); a number holding an unmanaged
+    channel is kept whole (create.py deletes by number), and an out-of-date record on such a number
+    (Tunarr has a different channel there) is dropped by reconcile with a warning; the Setup and
+    Deploy steps read the same list from `GET /pipeline/unmanaged-channels` — and **the other server's channels**
+    (`_other_server_numbers`) only when Plex and Jellyfin are both connected. With one server
+    connected, every managed channel is wiped, the disconnected server's too (their records drop
+    out of `channels.json`; the Nuke preview lists them under delete). The start is one past the
+    highest kept number (never fills gaps), else 1 — recalculated when the server is switched,
+    feeding both the Planner and Collections. The card says what's wiped and kept; "Which
+    server?" (both connected) is asked above the Nuke/Edit cards. The probe and `deploy-selective`
+    protect the kept numbers; the Deploy screen counts them as kept and disables Deploy while a new
+    channel uses one; `deploy-selective` refuses that with 409, with 400 when Tunarr isn't set up,
+    and with 502 (nothing deleted) when Tunarr's channel list can't be read (the probe reports the
+    same and ends with `done` 1). The Nuke preview (`deploy-preview` mode `nuke`) lists every record
+    it deletes (also ones the Planner didn't build — `foreign` is empty) and the kept unmanaged
+    channels (`unmanaged`), with a warning flag when Tunarr can't be read. The raw
+    `POST /pipeline/deploy` (not used by the UI) still deletes everything not in `protected`. `_reconcile_channels_json` never overwrites a kept record (a new channel on a kept
+    number is left out of `channels.json`/`managed_names` and warned).
   - **✏️ Add/Edit** — keep existing channels, numbers continue above the highest existing managed
     channel + 1 (no rounding). Uses the surgical diff deploy path. Defaults to Edit when channels
     exist.
