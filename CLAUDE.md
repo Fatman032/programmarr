@@ -262,8 +262,8 @@ can leave it ahead of Tunarr until Apply or a deploy. Two rules:
      and `deploy_temp.json`.
    - `POST /api/pipeline/surgical-deploy` — Add/Edit mode: diffs draft vs deployed using
      `channel_engine.classify_channels`, executes the minimum Tunarr ops (create/delete/
-     update-in-place/skip), then writes the merged managed set to `channels.json` and clears
-     the draft. The create step passes `--no-delete` to `create.py` so it never wipes existing
+     update-in-place/skip), then writes the merged managed set to `channels.json` (atomically)
+     and clears the draft. The create step passes `--no-delete` to `create.py` so it never wipes existing
      Tunarr channels — it only adds the new ones. Never touches orphan channels; never
      delete-recreates live channels.
    - `POST /api/channels/{number}/apply` — saves one entry and immediately patches Tunarr in
@@ -302,8 +302,34 @@ can leave it ahead of Tunarr until Apply or a deploy. Two rules:
   distinct from delete-RECREATE (which is always forbidden for live channels).
 - **Orphan** channels (in Tunarr but absent from channels.json) are never passed into
   `classify_channels` and therefore cannot appear in any bucket.
-- Deletes are backed up first (`create.backup_channels`, same as Nuke) and remove the channel's own movie custom show after the channel (`channel_engine.delete_channel`).
-- The route holds `scheduler.deploy_lock` for the full surgical operation.
+- **Delete name guard:** a delete targets a number, so the Tunarr channel there must still
+  carry one of the record's names (`channel_engine.name_matches(…, guard_names(entry))` — its
+  `name` or any pending `tunarr_name`; the same guard updates use). A **different** channel on
+  that number isn't ours: nothing is deleted (neither the channel nor its movie show), it isn't
+  backed up, the run reports it as an error ("Skipped deleting … left alone"), and the record is
+  **dropped** from `channels.json` and `managed_names` (keeping it would refuse on every later
+  run). No channel at the number → reported as "already gone" (not counted as a delete) and the
+  record is dropped. A refused/errored delete or
+  an unreadable channel list keeps the record (see `create.py` above).
+- Deletes are backed up first (`create.backup_channels`, same as Nuke — only the channels that
+  pass the name guard) and remove the channel's own movie custom show after the channel
+  (`channel_engine.delete_channel`).
+- **Failures end the run cleanly:** every update and delete catches any exception as that
+  channel's error. A failure reading the library or the franchise data (step 0, before Tunarr is
+  touched) ends the run with nothing written and the draft kept. A new channel is left out of
+  `channels.json` and `managed_names` only when it certainly wasn't made: `create.py` couldn't
+  start, or printed `SKIP #N` (skipped before asking Tunarr). Everything else — including
+  `FAIL` (a timed-out create may still have made it) — is recorded, so the next run can't make a
+  second copy. If the final write fails after Tunarr was changed, the log says so and tells the
+  user not to run Build Channels again until it's fixed. The stream body sits inside one try/except so there is **exactly one** final
+  `done` (`-1` + redacted error on an unexpected exception); `create.py`'s own `done` is passed
+  on as a line.
+- **Atomic writes:** the surgical write and `_reconcile_channels_json` write `channels.json` via
+  `pipeline_router._write_json_atomic` (temp file in the same dir + `os.replace`), and remove the
+  draft (and `deploy_temp.json`) only after that write succeeds — a failed write leaves the old
+  file whole and the draft in place.
+- The route holds `scheduler.deploy_lock` for the full surgical operation and releases it before
+  the final `done` (also on error or a dropped connection).
 
 Channels in Tunarr without a `channels.json` entry are "orphans" — visible on the Channels
 page as read-only ("Not managed by Programmarr"). We deliberately do not reconstruct intent

@@ -2216,21 +2216,43 @@ function DeployStep({ setup }: { setup: SetupState }) {
     );
   }
 
+  // One cascade stage. A stream that fails to start (e.g. the 409 "pick different channel
+  // numbers"), drops mid-run, or ends without a 'done' must not leave the spinner running:
+  // the reason goes into that stage's log and the stage counts as failed (-1).
+  async function runStage(
+    endpoint: string,
+    addLine: (text: string) => void,
+    body?: unknown,
+  ): Promise<number> {
+    try {
+      let sawDone = false;
+      const code = await streamPipeline(endpoint, {}, (ev) => {
+        if (ev.type === 'line') addLine(ev.text);
+        if (ev.type === 'done') sawDone = true;
+      }, body);
+      if (!sawDone) addLine('! The connection ended before the run finished — check the Logs page.');
+      return code;
+    } catch (e: any) {
+      addLine(`! ${e?.message || 'The request failed'}`);
+      return -1;
+    }
+  }
+
   async function runCascade() {
     // 1) Deploy — Nuke uses deploy-selective (wipe+rebuild); Edit uses surgical diff.
     setPhase('deploying'); setDeployLines([]);
+    const addDeployLine = (text: string) => setDeployLines(l => [...l, text]);
     let dcode: number;
     if (setup.mode === 'edit') {
       // Surgical deploy: create new, delete removed, update changed, leave unchanged.
-      dcode = await streamPipeline('/pipeline/surgical-deploy', {}, (ev) => { if (ev.type === 'line') setDeployLines(l => [...l, ev.text]); },
-        { numbers: createNums });
+      dcode = await runStage('/pipeline/surgical-deploy', addDeployLine, { numbers: createNums });
     } else {
       const body = {
         selections: channelSels.map(s => ({ original_number: s.number, deploy_number: s.deployNumber, include: s.include })),
         protected_numbers: protectedNums,
         no_delete: false,
       };
-      dcode = await streamPipeline('/pipeline/deploy-selective', {}, (ev) => { if (ev.type === 'line') setDeployLines(l => [...l, ev.text]); }, body);
+      dcode = await runStage('/pipeline/deploy-selective', addDeployLine, body);
     }
     const dok = dcode === 0; setDeployOk(dok);
     if (!dok) { setPhase('done'); return; }
@@ -2238,7 +2260,7 @@ function DeployStep({ setup }: { setup: SetupState }) {
     // 2) Art (optional)
     if (setup.fetchArt) {
       setPhase('art'); setArtStatus('running'); setArtLines([]);
-      const acode = await streamPipeline('/pipeline/images', {}, (ev) => { if (ev.type === 'line') setArtLines(l => [...l, ev.text]); });
+      const acode = await runStage('/pipeline/images', (text) => setArtLines(l => [...l, text]));
       setArtStatus(acode === 0 ? 'ok' : 'warn');
     } else {
       setArtStatus('skip');
@@ -2249,7 +2271,7 @@ function DeployStep({ setup }: { setup: SetupState }) {
       setSyncStatus('skip');
     } else {
       setPhase('sync'); setSyncStatus('running'); setSyncLines([]);
-      const scode = await streamPipeline('/pipeline/sync', {}, (ev) => { if (ev.type === 'line') setSyncLines(l => [...l, ev.text]); });
+      const scode = await runStage('/pipeline/sync', (text) => setSyncLines(l => [...l, text]));
       setSyncStatus(scode === 0 ? 'ok' : 'warn');
     }
 
@@ -2258,7 +2280,7 @@ function DeployStep({ setup }: { setup: SetupState }) {
       setJfStatus('skip');
     } else {
       setPhase('jfsync'); setJfStatus('running'); setJfLines([]);
-      const jcode = await streamPipeline('/pipeline/sync-jellyfin', {}, (ev) => { if (ev.type === 'line') setJfLines(l => [...l, ev.text]); });
+      const jcode = await runStage('/pipeline/sync-jellyfin', (text) => setJfLines(l => [...l, text]));
       setJfStatus(jcode === 0 ? 'ok' : 'warn');
       setJfListingsLate(jcode === 3);
     }

@@ -48,7 +48,39 @@ All notable changes to Programmarr are documented here. This project follows
   longer managed, it can only be deleted in Tunarr itself. If the Planner still has it ticked,
   the next Build Channels will try to make a second copy.
 
+- **Build Channels only deletes its own channel** (#6). When you untick a channel in the Planner,
+  Build Channels deleted whatever channel was on that number in Tunarr, even one that had been
+  renamed or replaced there. It now checks the name first (the channel's name, or a rename saved
+  in the editor but not applied yet). If Tunarr has a different channel on that number, it's left
+  alone and not touched at all, and the log says so ("Skipped deleting #N 'X': Tunarr has 'Y'
+  there — left alone"). See Changed for what happens to Programmarr's record of it.
+
+- **Build Channels can't get stuck or half-save** (#21). If something went wrong partway through
+  Build Channels, the deploy screen could keep spinning forever, and Programmarr's channel list
+  (channels.json) could be left half-written. Now:
+  - the deploy screen always finishes, and shows what went wrong in its log (also when the
+    connection drops, or when the run is refused before it starts);
+  - a failed channel update is reported for that channel and the others still go ahead;
+  - if the library can't be read from Tunarr, nothing is changed and your Planner picks are kept
+    for another try;
+  - the channel list is saved all at once, so it's either the old one or the new one, never half
+    of each, and your Planner picks are only cleared once it's saved;
+  - a new channel that was skipped because none of its content was found in Tunarr isn't added
+    to the channel list, so the next Build Channels tries it again;
+  - if the channel list can't be saved after Tunarr was changed, the log says so and asks you not
+    to run Build Channels again until it's fixed;
+  - a removed channel that was already gone from Tunarr is reported as "already gone" instead of
+    "Deleted".
+  Nuke's channel-list save is all-at-once too.
+
 ### Changed
+
+- **Build Channels drops its record of a channel that's been replaced in Tunarr** (#6). When it
+  won't delete a channel because Tunarr has a different one on that number, Programmarr also
+  forgets the channel it had there (removed from its channel list and from the Planner's list of
+  channels it built), and the run counts it as an error. Keeping the record would make every
+  later Build Channels refuse again. The channel that is in Tunarr stays as it is and shows on
+  the Channels page as "Not managed by Programmarr".
 
 - **`docker-compose.yml` pulls `ghcr.io/fatman032/programmarr:latest`.** README, the CLI guide,
   the issue-form links and the Wikidata User-Agent now point at this fork too. The CLI guide no
