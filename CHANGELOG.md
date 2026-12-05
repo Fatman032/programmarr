@@ -81,7 +81,10 @@ All notable changes to Programmarr are documented here. This project follows
   out-of-date record (the log says so). If Tunarr's channel list can't be read, the Nuke is
   refused and nothing is deleted, because Programmarr can't tell which channels are its own. The
   preview before a Nuke now lists every channel it deletes (it used to call channels the Planner
-  hadn't built "untouched", though a Nuke deleted them) and the channels it keeps.
+  hadn't built "untouched", though a Nuke deleted them) and the channels it keeps. A Nuke now
+  deletes only the exact channels it listed before starting, so a channel you create in Tunarr
+  while the Nuke runs is kept too. For the CLI, `create.py` has a new `--delete-only N1,N2`
+  option that does the same; without it, `create.py` works as before.
 
 - **Nuke numbers new channels above the ones it keeps** (#24). A Nuke numbered from #1, on top
   of any channel it kept. With Plex and Jellyfin both set up it numbered on top of the other

@@ -133,16 +133,23 @@ def backup_channels(tunarr_url, channels, directory=".", kind="nuke"):
 
 # ── Channel operations ─────────────────────────────────────────────────────────
 
-def delete_channels(tunarr_url, probe, from_ch=None, protect=None):
+def delete_channels(tunarr_url, probe, from_ch=None, protect=None, only=None):
+    """Delete Tunarr's channels (numbered >= from_ch, if given), except protected numbers.
+
+    `only`: when not None, the exact set of numbers that may be deleted. Every other channel
+    is preserved, including one created in Tunarr after the caller made the list; an empty set
+    deletes nothing. None = delete everything not protected (the CLI default)."""
     protect = protect or set()
     existing = api(tunarr_url, "GET", "/api/channels") or []
     if not existing:
         print("  No existing channels to delete")
         return
     in_scope = [ch for ch in existing if from_ch is None or ch.get("number", 0) >= from_ch]
-    targets = [ch for ch in in_scope if ch.get("number", 0) not in protect]
     preserved = [ch for ch in in_scope if ch.get("number", 0) in protect]
-    if not targets and not preserved:
+    unlisted = [ch for ch in in_scope if ch.get("number", 0) not in protect
+                and only is not None and ch.get("number", 0) not in only]
+    targets = [ch for ch in in_scope if ch not in preserved and ch not in unlisted]
+    if not targets and not preserved and not unlisted:
         print(f"  No channels >= {from_ch} to delete")
         return
     scope = f">= #{from_ch}" if from_ch is not None else "all"
@@ -160,6 +167,8 @@ def delete_channels(tunarr_url, probe, from_ch=None, protect=None):
                 time.sleep(0.1)
     for ch in preserved:
         print(f"    {'[PROBE] ' if probe else ''}Preserving #{ch['number']} {ch['name']} (protected)")
+    for ch in unlisted:
+        print(f"    {'[PROBE] ' if probe else ''}Preserving #{ch['number']} {ch['name']} (not in the delete list)")
 
 
 def create_channel(tunarr_url, number, name, transcode_id, filler_list_ids=None,
@@ -230,7 +239,21 @@ def collection_lookup_sections(uses_collections, plex_url, plex_token, has_jelly
     return sections
 
 
-def main():
+def parse_delete_only(value):
+    """--delete-only's value -> the set of numbers that may be deleted, or None when the flag
+    wasn't given. Given but empty ("") is an empty set: delete nothing."""
+    if value is None:
+        return None
+    numbers = set()
+    for n in value.split(","):
+        try:
+            numbers.add(int(n.strip()))
+        except ValueError:
+            pass
+    return numbers
+
+
+def build_parser():
     parser = argparse.ArgumentParser(description="Create Tunarr channels from channels.json")
     parser.add_argument("--json", default=DEFAULT_CHANNELS_FILE, help="Channel definition JSON file")
     parser.add_argument("--probe", action="store_true", help="Dry run — show what would be created")
@@ -239,7 +262,15 @@ def main():
                         help="Only operate on channels numbered N and above (preserves lower channels)")
     parser.add_argument("--protect", dest="protect", default="", metavar="NUMS",
                         help="Comma-separated channel numbers to protect from deletion")
-    args = parser.parse_args()
+    parser.add_argument("--delete-only", dest="delete_only", default=None, metavar="NUMS",
+                        help="Comma-separated channel numbers that MAY be deleted; every other channel is "
+                             "kept (--protect and --from still apply). An empty list (--delete-only=) "
+                             "deletes nothing. Omit to delete everything not protected.")
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
 
     cfg = load_config()
     set_tunarr_auth_from_config(cfg)
@@ -306,9 +337,11 @@ def main():
             except ValueError:
                 pass
 
+    delete_only = parse_delete_only(args.delete_only)   # given, even empty: only these may be deleted
+
     if not args.no_delete:
         print("\nDeleting existing channels...")
-        delete_channels(tunarr_url, args.probe, from_ch=args.from_ch, protect=protect_set)
+        delete_channels(tunarr_url, args.probe, from_ch=args.from_ch, protect=protect_set, only=delete_only)
 
     # ── Create channels ────────────────────────────────────────────────────────
     print(f"\n{'[PROBE] ' if args.probe else ''}Creating {len(channels)} channels...")

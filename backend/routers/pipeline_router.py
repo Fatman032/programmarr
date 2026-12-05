@@ -2202,8 +2202,9 @@ async def run_probe(from_channel: Optional[str] = Query(None), protected: str = 
         args += ["--from", from_channel]
     # Keep the "would delete" preview honest: protected channels survive, and so do the other
     # server's channels when both are connected (deploy-selective protects them the same way).
-    # Channels not managed by Programmarr survive a Nuke too (see _unmanaged_channels).
-    status, unmanaged, _stale = await asyncio.to_thread(_unmanaged_channels)
+    # Channels not managed by Programmarr survive a Nuke too (see _nuke_scan), and create.py gets
+    # the exact list it may delete, so the preview matches deploy-selective.
+    status, unmanaged, _stale, matched = await asyncio.to_thread(_nuke_scan)
     if status != "ok":
         reason = _TUNARR_NOT_SET_UP if status == "not_set_up" else _TUNARR_LIST_UNREADABLE
 
@@ -2217,7 +2218,8 @@ async def run_probe(from_channel: Optional[str] = Query(None), protected: str = 
             probe_data = json.load(f)
     except (OSError, ValueError):
         probe_data = {}
-    keep: set[int] = _other_server_numbers(_run_server(probe_data if isinstance(probe_data, dict) else {})) | orphans
+    probe_server = _run_server(probe_data if isinstance(probe_data, dict) else {})
+    keep: set[int] = _other_server_numbers(probe_server) | orphans
     for n in (protected if isinstance(protected, str) else "").split(","):
         try:
             keep.add(int(n.strip()))
@@ -2225,6 +2227,7 @@ async def run_probe(from_channel: Optional[str] = Query(None), protected: str = 
             pass
     if keep:
         args += ["--protect", ",".join(str(n) for n in sorted(keep))]
+    args.append(_delete_only_arg(_nuke_delete_numbers(matched, probe_server, keep)))
     return _sse(_locked_stream("create.py", args, "probe"))
 
 
@@ -2307,9 +2310,15 @@ def _other_server_numbers(server: str) -> set[int]:
 
 
 def _unmanaged_channels() -> tuple[str, list[dict], set[int]]:
-    """Tunarr's channels that aren't Programmarr's, from ONE read of Tunarr's channel list.
+    """(status, unmanaged, stale) from _nuke_scan — for callers that don't delete."""
+    status, unmanaged, stale, _matched = _nuke_scan()
+    return status, unmanaged, stale
 
-    Returns (status, unmanaged, stale):
+
+def _nuke_scan() -> tuple[str, list[dict], set[int], list[tuple[int, dict]]]:
+    """Tunarr's channels sorted into Programmarr's and not, from ONE read of Tunarr's channel list.
+
+    Returns (status, unmanaged, stale, matched):
       status    "ok", "not_set_up" (no Tunarr address) or "unreadable" (the list can't be read —
                 then nobody can tell which channels are Programmarr's, so a Nuke must not run).
       unmanaged [{"number", "name"}] — Tunarr channels not managed by Programmarr: no channels.json
@@ -2319,31 +2328,54 @@ def _unmanaged_channels() -> tuple[str, list[dict], set[int]]:
       stale     numbers that hold an unmanaged channel and no channel matching a record — the
                 channels.json record there is out of date (Tunarr has a different channel), so a
                 Nuke's reconcile drops it, like Build Channels drops a mismatched record.
+      matched   [(number, record)] — each Tunarr channel that carries its record's name, with the
+                channels.json record it matched: what a Nuke may delete (_nuke_delete_numbers).
     """
     cfg = _load_config()
     tunarr_url = (cfg.get("tunarr_url") or "").rstrip("/")
     if not tunarr_url:
-        return "not_set_up", [], set()
+        return "not_set_up", [], set(), []
     channel_engine.set_tunarr_auth_from_config(cfg)
     live = channel_engine.read_channels(tunarr_url)
     if live is None:
-        return "unreadable", [], set()
+        return "unreadable", [], set(), []
     records: dict[int, list[dict]] = {}
     for entry in _saved_channels():
         if isinstance(entry.get("number"), int):
             records.setdefault(entry["number"], []).append(entry)
-    unmanaged, matched_numbers = [], set()
+    unmanaged, matched = [], []
     for ch in live:
         n = ch.get("number") if isinstance(ch, dict) else None
         if not isinstance(n, int):
             continue
-        if any(channel_engine.name_matches(ch.get("name"), channel_engine.guard_names(e)) for e in records.get(n, [])):
-            matched_numbers.add(n)
+        hit = next((e for e in records.get(n, [])
+                    if channel_engine.name_matches(ch.get("name"), channel_engine.guard_names(e))), None)
+        if hit is not None:
+            matched.append((n, hit))
         else:
             unmanaged.append({"number": n, "name": ch.get("name", "")})
     unmanaged.sort(key=lambda c: c["number"])
+    matched_numbers = {n for n, _ in matched}
     stale = {c["number"] for c in unmanaged if c["number"] in records and c["number"] not in matched_numbers}
-    return "ok", unmanaged, stale
+    return "ok", unmanaged, stale, matched
+
+
+def _nuke_delete_numbers(matched: list[tuple[int, dict]], server: str, keep: set[int]) -> list[int]:
+    """The exact channel numbers a Nuke for `server` may delete: Tunarr channels that carry their
+    channels.json record's name (`matched` from _nuke_scan), for this server's records — every
+    record's when only one server is connected — minus every kept number. Handed to create.py as
+    --delete-only, so a channel created in Tunarr during the deploy is never deleted."""
+    if _both_servers_connected():
+        mine = {id(rec) for rec in _split_by_server([rec for _, rec in matched], server)[0]}
+        numbers = {n for n, rec in matched if id(rec) in mine}
+    else:
+        numbers = {n for n, _ in matched}
+    return sorted(numbers - set(keep))
+
+
+def _delete_only_arg(numbers: list[int]) -> str:
+    """create.py's --delete-only as ONE argument, so an empty list stays "delete nothing"."""
+    return "--delete-only=" + ",".join(str(n) for n in numbers)
 
 
 _TUNARR_NOT_SET_UP = "Tunarr isn't set up. Add its address in Settings, then try again."
@@ -2531,7 +2563,7 @@ async def run_deploy_selective(req: DeployRequest):
     # channels.json entry) are kept, and so are the other server's when both are connected. A new
     # channel can't take one of their numbers (Tunarr would have two on it, and a kept channel's
     # record would be lost). Without Tunarr's channel list the orphans are unknown: refuse.
-    status, unmanaged, stale = await asyncio.to_thread(_unmanaged_channels)
+    status, unmanaged, stale, matched = await asyncio.to_thread(_nuke_scan)
     if status == "not_set_up":
         raise HTTPException(400, _TUNARR_NOT_SET_UP)
     if status != "ok":
@@ -2561,7 +2593,10 @@ async def run_deploy_selective(req: DeployRequest):
     if req.no_delete:
         args.append("--no-delete")
     if protected:
-        args += ["--protect", ",".join(str(n) for n in protected)]
+        args += ["--protect", ",".join(str(n) for n in protected)]   # belt and braces with --delete-only
+    # The exact list create.py may delete — anything else in Tunarr, including a channel made
+    # there while create.py reads the library, is left alone.
+    args.append(_delete_only_arg(_nuke_delete_numbers(matched, run_server, set(protected))))
     return _sse(_deploy_and_reconcile(args, protected, run_server, stale_numbers=stale))
 
 

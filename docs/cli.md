@@ -73,7 +73,7 @@ export.py  →  generate_no_ai.py   →  create.py  →  fetch_images.py  →  s
 | `export.py` | Pulls full metadata from Plex → `library.csv` + `export_summary.json`. Auto-detects movie + TV sections. |
 | `generate_no_ai.py` | Builds a starter `channels.json` from the CSV (no AI). `--order KEY,KEY,…` overrides category order; `--start N` sets the first channel number. |
 | `generate_from_collections.py` | One channel per Plex collection. `--apply` to write; manages the collection block from `--base` up. |
-| `create.py` | Reads `channels.json` and deploys to Tunarr (delete-then-create). `--from N` scopes; `--protect N1,N2` preserves specific channels. |
+| `create.py` | Reads `channels.json` and deploys to Tunarr (delete-then-create). `--from N` scopes; `--protect N1,N2` preserves specific channels; `--delete-only N1,N2` deletes only those numbers and keeps every other channel (`--delete-only=` deletes nothing). |
 | `fetch_images.py` | Sets every channel's Tunarr icon (verified TMDB logos + generated badges). **Dry-run by default; `--apply` to commit.** |
 | `sync_plex.py` | Reconciles Tunarr's channel list into Plex's DVR mapping. Never deletes the DVR. |
 | `sync_jellyfin.py` | (Beta) Has Jellyfin refresh its Live TV guide from Tunarr and checks every channel arrived. Needs the one-time M3U tuner + XMLTV guide setup in Jellyfin. `--probe` changes nothing. |

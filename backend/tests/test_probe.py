@@ -14,7 +14,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def no_orphans(pr, monkeypatch):
     """Tunarr's channel list read: no channels made outside Programmarr (see test_nuke_other_server)."""
-    monkeypatch.setattr(pr, "_unmanaged_channels", lambda: ("ok", [], set()))
+    monkeypatch.setattr(pr, "_nuke_scan", lambda: ("ok", [], set(), []))
 
 
 async def _collect(pr, **kwargs):

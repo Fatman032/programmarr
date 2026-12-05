@@ -351,7 +351,7 @@ def test_a_jellyfin_full_rebuild_keeps_every_plex_channel(run_both, monkeypatch)
         seen.update(args=args, protected=protected, server=server)
         yield ""
     monkeypatch.setattr(run_both, "_deploy_and_reconcile", fake_deploy)
-    monkeypatch.setattr(run_both, "_unmanaged_channels", lambda: ("ok", [], set()))   # Tunarr read: no orphans
+    monkeypatch.setattr(run_both, "_nuke_scan", lambda: ("ok", [], set(), []))   # Tunarr read: no orphans
     _draft(run_both, "jellyfin", [{"number": 10, "name": "Fish", "server": "jellyfin", "content": ["X"]}])
     import asyncio
     resp = asyncio.run(run_both.run_deploy_selective(run_both.DeployRequest(
