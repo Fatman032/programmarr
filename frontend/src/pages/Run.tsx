@@ -210,6 +210,8 @@ function SetupStep({ setup, onChange, onDone, onNuke }: {
   // Channels not managed by Programmarr (the backend decides: no channels.json entry on that number
   // carrying the channel's name). A Nuke always keeps them — and so the whole number.
   const [unmanaged, setUnmanaged] = useState<{ number: number | null; name: string }[]>([]);
+  // Tunarr's channel list couldn't be read: the unmanaged channels are unknown, so a Nuke will refuse.
+  const [unmanagedUnreadable, setUnmanagedUnreadable] = useState(false);
   const orphanNums = new Set(unmanaged.map(c => c.number).filter((n): n is number => typeof n === 'number'));
   const keptNums = new Set([...otherNums, ...orphanNums]);
   // Nuke starts one past the highest kept channel (never fills gaps), else 1.
@@ -252,7 +254,7 @@ function SetupStep({ setup, onChange, onDone, onNuke }: {
     Promise.all([
       api.getConfigStatus().then(s => setHasTmdb(s.has_tmdb)).catch(() => {}),
       api.getChannels().then(f => setManaged((f.channels ?? []).filter(c => typeof c.number === 'number'))).catch(() => {}),
-      api.getUnmanagedChannels().then(r => setUnmanaged(r.channels)).catch(() => {}),
+      api.getUnmanagedChannels().then(r => { setUnmanaged(r.channels); setUnmanagedUnreadable(!r.readable); }).catch(() => setUnmanagedUnreadable(true)),
       api.getTunarrChannels().then(chs => {
         const sorted = [...chs].sort((a, b) => a.number - b.number);
         setTunarrChannels(sorted);
@@ -325,7 +327,7 @@ function SetupStep({ setup, onChange, onDone, onNuke }: {
             <ModeCard
               icon={<IconX size={22} />}
               title="🧨 Nuke and start over"
-              desc={nukeDesc}
+              desc={unmanagedUnreadable ? `${nukeDesc} Couldn't read Tunarr's channel list — a Nuke will refuse until it can.` : nukeDesc}
               active={setup.mode === 'nuke'}
               onClick={() => setMode('nuke')}
             />

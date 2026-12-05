@@ -2401,7 +2401,8 @@ def _reconcile_channels_json(protected_numbers: list[int], server: str | None = 
     A kept entry is never overwritten: a new channel on a kept number (deploy-selective refuses
     that with 409; this is the backstop) is left out of channels.json and managed_names.
     `stale_numbers`: protected only because Tunarr has a channel there that isn't the record's
-    (_unmanaged_channels) — the out-of-date record on such a number is dropped, not kept.
+    (_unmanaged_channels) — this run's server's out-of-date record on such a number is dropped,
+    not kept (with both servers connected, the other server's record is kept).
     Returns one warning message per channel left out or record dropped.
     Called ONLY after a successful create.py run.
     """
@@ -2423,9 +2424,18 @@ def _reconcile_channels_json(protected_numbers: list[int], server: str | None = 
         except FileNotFoundError:
             existing = []
         by_num = {}
+        # Only this run's server's out-of-date records are dropped: with both servers connected,
+        # the other server's records are never touched by this run (owner rule 11) and stay kept.
+        # With one server connected, every managed record is this run's to wipe.
+        run_server = server if server in channel_engine.SERVERS else channel_tags.default_for(_load_config())
+        if _both_servers_connected():
+            droppable = _split_by_server([c for c in existing if isinstance(c, dict)], run_server)[0]
+        else:
+            droppable = existing
+        droppable_ids = {id(c) for c in droppable}
         for c in existing:
             n = c.get("number")
-            if n in stale:
+            if n in stale and id(c) in droppable_ids:
                 warnings.append(f"Dropped Programmarr's record of #{n} '{c.get('name', '')}': Tunarr has a "
                                 "different channel there (not managed by Programmarr), which was kept")
             elif n in protected:

@@ -342,3 +342,21 @@ def test_the_unmanaged_channels_endpoint(pr, monkeypatch):
     assert pr.unmanaged_channels() == {"readable": True, "channels": [{"number": 9, "name": "Hand Made"}]}
     monkeypatch.setattr(channel_engine, "read_channels", lambda url: None)
     assert pr.unmanaged_channels() == {"readable": False, "channels": []}
+
+
+def test_with_both_servers_a_stale_drop_never_touches_the_other_servers_record(pr, monkeypatch):
+    """Rule 11: a Jellyfin Nuke drops its OWN out-of-date record (#3) but keeps Plex's (#5),
+    even though Tunarr has a different channel on both numbers."""
+    _setup(pr, monkeypatch, {**PLEX_CFG, **JF_CFG}, tunarr=[])
+    monkeypatch.setattr(channel_engine, "read_channels", lambda url: [
+        {"number": 1, "name": "Plex One"}, {"number": 3, "name": "Y"}, {"number": 5, "name": "Changed"}])
+    status, unmanaged, stale = pr._unmanaged_channels()
+    assert stale == {3, 5}
+    d = pr._test_data_dir
+    (d / "deploy_temp.json").write_text(json.dumps({"server": "jellyfin", "channels": [
+        {"number": 6, "name": "Fish", "server": "jellyfin", "content": ["X"]}]}), encoding="utf-8")
+    protected = sorted(pr._other_server_numbers("jellyfin") | {c["number"] for c in unmanaged})
+    warnings = pr._reconcile_channels_json(protected, "jellyfin", stale)
+    saved = {c["number"]: c["name"] for c in json.loads((d / "channels.json").read_text(encoding="utf-8"))["channels"]}
+    assert saved == {1: "Plex One", 5: "Plex Five", 6: "Fish"}
+    assert len(warnings) == 1 and "#3 'Jelly Three'" in warnings[0]

@@ -400,8 +400,9 @@ AI" toggle is on; Collections only if opted in.
     unchanged): **channels not managed by Programmarr** always — `_unmanaged_channels`, one read of
     Tunarr's channel list: a Tunarr channel is managed only if a `channels.json` entry on its number
     carries its name (`guard_names`, so a pending rename counts); a number holding an unmanaged
-    channel is kept whole (create.py deletes by number), and an out-of-date record on such a number
-    (Tunarr has a different channel there) is dropped by reconcile with a warning; the Setup and
+    channel is kept whole (create.py deletes by number), and this run's server's out-of-date record on such a
+    number (Tunarr has a different channel there) is dropped by reconcile with a warning (the other
+    server's record is never dropped while both are connected); the Setup and
     Deploy steps read the same list from `GET /pipeline/unmanaged-channels` — and **the other server's channels**
     (`_other_server_numbers`) only when Plex and Jellyfin are both connected. With one server
     connected, every managed channel is wiped, the disconnected server's too (their records drop
