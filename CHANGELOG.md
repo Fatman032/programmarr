@@ -108,6 +108,10 @@ All notable changes to Programmarr are documented here. This project follows
   horizontal scrollbar, so the guide showed two. The time row still scrolls along with the guide,
   but only the guide's own scrollbar is shown.
 
+- **The Dashboard guide's times run the whole length of the guide.** On a wide screen the times
+  stopped six hours in while the shows kept going. The guide now shows up to the next 24 hours,
+  with times all the way along; Tunarr's own guide has the rest.
+
 - **The update banner checks this fork's releases** (part of #13). It was checking the original
   project's releases, so it never offered this fork's updates.
 

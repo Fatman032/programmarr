@@ -8,6 +8,7 @@ const RAIL_WIDTH = 190;        // left channel rail
 const ROW_HEIGHT = 56;         // px per channel row
 const HEADER_HEIGHT = 32;      // time axis header height
 const WINDOW_HOURS = 3;        // hours visible before horizontal scroll
+const MAX_GUIDE_HOURS = 24;    // the guide never runs further ahead than this
 
 // Cycling palette for programme blocks
 const BLOCK_COLORS = [
@@ -79,18 +80,20 @@ export function GuideGrid({
     return null; // parent renders empty/error state
   }
 
-  const totalMinutes = WINDOW_HOURS * 60 * 2; // feed window is wider than viewport
-  const contentWidth = Math.max(
-    totalMinutes * PX_PER_MIN,
-    // ensure feed programmes fit
-    ...guide.programmes.map((p) =>
-      minutesBetween(anchor, new Date(p.stop)) * PX_PER_MIN
-    ),
-  );
+  // The time axis spans the feed: at least WINDOW_HOURS * 2, up to the last programme's
+  // end, rounded up to the next half hour so every block has a time label — but never
+  // more than MAX_GUIDE_HOURS (Tunarr's own guide has the rest). A reduce, not
+  // Math.max(...spread), so a large feed can't overflow the call stack.
+  const feedMinutes = guide.programmes.reduce((max, p) => {
+    const m = minutesBetween(anchor, new Date(p.stop));
+    return Number.isFinite(m) && m > max ? m : max;
+  }, WINDOW_HOURS * 60 * 2);
+  const totalMinutes = Math.min(Math.ceil(feedMinutes / 30) * 30, MAX_GUIDE_HOURS * 60);
+  const contentWidth = totalMinutes * PX_PER_MIN;
 
   // Build time labels every 30 min
   const timeLabels: { label: string; left: number }[] = [];
-  for (let m = 0; m <= totalMinutes; m += 30) {
+  for (let m = 0; m < totalMinutes; m += 30) {
     const d = new Date(anchor.getTime() + m * 60000);
     timeLabels.push({ label: fmtTime(d), left: m * PX_PER_MIN });
   }
@@ -108,8 +111,10 @@ export function GuideGrid({
       const start = new Date(prog.start);
       const stop = new Date(prog.stop);
       const left = minutesBetween(anchor, start) * PX_PER_MIN;
-      const width = minutesBetween(start, stop) * PX_PER_MIN;
-      if (width < 1) continue;
+      if (left >= contentWidth) continue; // starts after the guide's end — not drawn
+      // A programme running past the guide's end is cut off at the edge.
+      const width = Math.min(minutesBetween(start, stop) * PX_PER_MIN, contentWidth - left);
+      if (!(width >= 1)) continue;
       blocks.push({ prog, left, width, color });
     }
     blocksByChannel.set(ch.number, blocks);
@@ -222,7 +227,7 @@ export function GuideGrid({
 
         {/* Programme grid — scrolls in sync with header via JS scroll sync */}
         <SyncedScroll headerRef={scrollRef} railRef={railRef} style={{ flex: 1, overflowX: 'auto', overflowY: 'auto' }}>
-          <Box style={{ position: 'relative', width: contentWidth, minHeight: guide.channels.length * ROW_HEIGHT }}>
+          <Box style={{ position: 'relative', width: contentWidth, minHeight: guide.channels.length * ROW_HEIGHT, overflow: 'hidden' }}>
             {/* Vertical half-hour grid lines */}
             {timeLabels.map(({ left }) => (
               <Box
