@@ -1,6 +1,6 @@
 """test_library_staleness.py — the editor's cached Tunarr library goes stale with age, not cleared.
 
-The Add box used to add a title "as typed" when Tunarr couldn't be reached, claiming content
+The Add box used to add the typed title anyway when Tunarr couldn't be reached, claiming content
 nobody checked. Now:
   - a lookup that can't reach Tunarr fails (503) and the box adds nothing;
   - after a few minutes the cached read is stale. Readers (the Add box, the checks) still get it

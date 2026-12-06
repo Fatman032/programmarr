@@ -1,5 +1,5 @@
 import {
-  ActionIcon, Badge, Box, Button, Card, Checkbox, Divider, Group,
+  ActionIcon, Badge, Box, Button, Card, Checkbox, Divider, Group, Input,
   Loader, Modal, MultiSelect, NumberInput, ScrollArea, SegmentedControl, Select, Stack, Switch, Text, TextInput, Title,
   Tooltip,
 } from '@mantine/core';
@@ -368,9 +368,8 @@ function ChannelModal({
   // Look the title up in the library first, so what gets saved is the exact item:
   //   one match  -> saved with the item's own numbers;
   //   several    -> ask which one (the two Aladdins);
-  //   none       -> added as typed, exactly like before.
-  // If Tunarr can't be asked (down, not set up), nothing is added: a title nobody checked
-  // could name something that isn't there.
+  //   none       -> refused: nothing is added, so a channel never names something that isn't there.
+  // If Tunarr can't be asked (down, not set up), nothing is added either.
   async function addItem() {
     const text = entryText();
     if (!text || looking) return;
@@ -387,18 +386,19 @@ function ChannelModal({
       const { matches } = await api.lookupLibrary(title, kind, chServer);
       if (matches.length === 1) return pushRow(rowFromEntry(matches[0].entry));
       if (matches.length > 1) return setChoices({ text, matches });
-      notifications.show({ color: 'yellow', message: `"${title}" isn't in your Tunarr library — added as typed.` });
+      notifications.show({
+        color: 'red',
+        message: `"${title}" isn't in your Tunarr library. Check the spelling, or if you just added it to ${ruleServer}, wait for Tunarr to pick it up, then try again.`,
+      });
     } catch (e) {
       // A TypeError is fetch failing: Programmarr itself didn't answer. Otherwise the server says why.
       const message = e instanceof TypeError
         ? "Can't reach Programmarr — check it's running, then try again."
         : (e instanceof Error && e.message) || "Can't reach Tunarr — check it's running, then try again.";
       notifications.show({ color: 'red', message });
-      return;
     } finally {
       setLooking(false);
     }
-    pushRow({ label: text, raw: null });
   }
 
   function removeItem(i: number) {
@@ -513,13 +513,11 @@ Live rules and collections stay. Nothing is saved until you click Save and Apply
     >
       <Stack gap="sm">
         <Group grow align="flex-start">
-          <TextInput
-            label="Channel number"
-            value={String(channel?.number ?? '')}
-            disabled
-            description="A channel keeps its number."
-            inputWrapperOrder={['label', 'input', 'description', 'error']}
-          />
+          {/* An existing channel keeps its number (rule 12), so it's shown as plain text, not a box. */}
+          <Box>
+            <Input.Label>Channel number</Input.Label>
+            <Text size="sm" style={{ lineHeight: 'var(--input-height-sm)' }}>{channel?.number ?? ''}</Text>
+          </Box>
           <TextInput
             label="Name"
             value={name}

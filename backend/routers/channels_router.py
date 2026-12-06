@@ -511,7 +511,7 @@ async def library_rule_values(rule: str, kind: str = "movie", refresh: bool = Fa
 async def library_lookup(title: str, kind: str = "", refresh: bool = False, server: str = ""):
     """Every movie/show in the library with exactly this title, each with a ready-to-save
     channel entry that carries its own numbers ({"movie": .., "year": .., "ids": {..}}).
-    One match: the Add box pins it. Several: it asks. None: it adds the text as typed.
+    One match: the Add box pins it. Several: it asks. None: it refuses the title.
     With `server` ("plex" / "jellyfin"), only the copies Tunarr plays from that server.
     400 when Tunarr isn't set up; 503 when it can't be reached or its library can't be read —
     the box then adds nothing, rather than a title nobody checked."""

@@ -100,14 +100,16 @@ All notable changes to Programmarr are documented here. This project follows
   when the Plex or Jellyfin address changes. Repeat lookups on the same server still reuse the
   last read, so Tunarr isn't read any more often than before.
 
-- **The Add box no longer adds titles it couldn't check.** When Tunarr couldn't be reached, the
-  channel editor's Add box quietly added the title as typed, even if it wasn't in your library. It
-  now shows "Can't reach Tunarr — check it's running, then try again." and adds nothing. A title
-  Tunarr doesn't have is still added as typed with a yellow note, as before. Once the Add box's
-  copy of your library is more than a few minutes old, it keeps answering from that copy (after a
-  quick check that Tunarr is up) while one fresh read runs in the background, instead of making you
-  wait for the whole library to be read again. Save and Apply still reads the library fresh when
-  its copy is old.
+- **The Add box only adds titles that are in your library.** The channel editor's Add box used to
+  add a title as typed when it wasn't in your Tunarr library, or when Tunarr couldn't be reached at
+  all, so a channel could name something that isn't there. It now refuses both with a red message
+  and adds nothing: "isn't in your Tunarr library. Check the spelling, or if you just added it to
+  Plex (or Jellyfin), wait for Tunarr to pick it up, then try again", or "Can't reach Tunarr —
+  check it's running, then try again." Live rules, collections and titles already on a channel are
+  unchanged. Once the Add box's copy of your library is more than a few minutes old, it keeps
+  answering from that copy (after a quick check that Tunarr is up) while one fresh read runs in the
+  background, instead of making you wait for the whole library to be read again. Save and Apply
+  still reads the library fresh when its copy is old.
 
 - **Error messages are plain text** (#14). A red error pop-up showed the server's raw reply, like
   `{"detail":"A channel needs a name"}`. It now shows just the message. Errors when starting a
@@ -129,7 +131,7 @@ All notable changes to Programmarr are documented here. This project follows
 - **An existing channel's number can't be changed**, in the channel editor or through
   `PUT /api/channels/{number}` (#3). The editor let you type a new number for a channel that
   already exists, which put Programmarr's record out of step with Tunarr and the Plex guide. The
-  number now shows greyed out ("A channel keeps its number"), and the save ignores any other
+  number now shows as plain text, with no box to type in, and the save ignores any other
   number. Only a new channel asks for a number.
 - **The Channels page's trash button says what it does** (#17). It's now "Stop managing": it
   removes the channel from Programmarr only, and the channel keeps playing in Tunarr and Plex
