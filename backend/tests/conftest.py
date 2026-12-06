@@ -35,8 +35,20 @@ def _no_library_read_left_over():
     never be handed to the next."""
     from routers import channels_router
     channels_router._index_cache.clear()
+    channels_router._rebuilding.clear()
+    channels_router._rebuild_failed.clear()
     yield
     channels_router._index_cache.clear()
+    channels_router._rebuilding.clear()
+    channels_router._rebuild_failed.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_tunarr_ping(monkeypatch):
+    """A stale library read is served only after a quick check that Tunarr answers. That check
+    goes straight to the network, so tests say Tunarr is up unless they fake it themselves."""
+    from routers import channels_router
+    monkeypatch.setattr(channels_router, "_tunarr_reachable", lambda url: True)
 
 
 # Exact header export.py writes (see export.py fieldnames). Multi-valued columns

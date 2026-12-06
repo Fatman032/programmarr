@@ -369,6 +369,8 @@ function ChannelModal({
   //   one match  -> saved with the item's own numbers;
   //   several    -> ask which one (the two Aladdins);
   //   none       -> added as typed, exactly like before.
+  // If Tunarr can't be asked (down, not set up), nothing is added: a title nobody checked
+  // could name something that isn't there.
   async function addItem() {
     const text = entryText();
     if (!text || looking) return;
@@ -386,8 +388,13 @@ function ChannelModal({
       if (matches.length === 1) return pushRow(rowFromEntry(matches[0].entry));
       if (matches.length > 1) return setChoices({ text, matches });
       notifications.show({ color: 'yellow', message: `"${title}" isn't in your Tunarr library — added as typed.` });
-    } catch {
-      // Tunarr unreachable or not configured: keep the old behaviour instead of blocking the add.
+    } catch (e) {
+      // A TypeError is fetch failing: Programmarr itself didn't answer. Otherwise the server says why.
+      const message = e instanceof TypeError
+        ? "Can't reach Programmarr — check it's running, then try again."
+        : (e instanceof Error && e.message) || "Can't reach Tunarr — check it's running, then try again.";
+      notifications.show({ color: 'red', message });
+      return;
     } finally {
       setLooking(false);
     }

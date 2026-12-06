@@ -100,6 +100,15 @@ All notable changes to Programmarr are documented here. This project follows
   when the Plex or Jellyfin address changes. Repeat lookups on the same server still reuse the
   last read, so Tunarr isn't read any more often than before.
 
+- **The Add box no longer adds titles it couldn't check.** When Tunarr couldn't be reached, the
+  channel editor's Add box quietly added the title as typed, even if it wasn't in your library. It
+  now shows "Can't reach Tunarr — check it's running, then try again." and adds nothing. A title
+  Tunarr doesn't have is still added as typed with a yellow note, as before. Once the Add box's
+  copy of your library is more than a few minutes old, it keeps answering from that copy (after a
+  quick check that Tunarr is up) while one fresh read runs in the background, instead of making you
+  wait for the whole library to be read again. Save and Apply still reads the library fresh when
+  its copy is old.
+
 - **Error messages are plain text** (#14). A red error pop-up showed the server's raw reply, like
   `{"detail":"A channel needs a name"}`. It now shows just the message. Errors when starting a
   deploy or other streamed step now say what went wrong instead of only an HTTP code.
