@@ -505,11 +505,13 @@ Live rules and collections stay. Nothing is saved until you click Save and Apply
       size="lg"
     >
       <Stack gap="sm">
-        <Group grow>
+        <Group grow align="flex-start">
           <TextInput
             label="Channel number"
             value={String(channel?.number ?? '')}
-            readOnly
+            disabled
+            description="A channel keeps its number."
+            inputWrapperOrder={['label', 'input', 'description', 'error']}
           />
           <TextInput
             label="Name"

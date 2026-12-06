@@ -120,8 +120,8 @@ All notable changes to Programmarr are documented here. This project follows
 - **An existing channel's number can't be changed**, in the channel editor or through
   `PUT /api/channels/{number}` (#3). The editor let you type a new number for a channel that
   already exists, which put Programmarr's record out of step with Tunarr and the Plex guide. The
-  number now shows read-only, and the save ignores any other number. Only a new channel asks for
-  a number.
+  number now shows greyed out ("A channel keeps its number"), and the save ignores any other
+  number. Only a new channel asks for a number.
 - **The Channels page's trash button says what it does** (#17). It's now "Stop managing": it
   removes the channel from Programmarr only, and the channel keeps playing in Tunarr and Plex
   (shown as "Not managed by Programmarr"). The confirm explains that to delete it from Tunarr
