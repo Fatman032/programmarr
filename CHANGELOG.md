@@ -4,87 +4,31 @@ All notable changes to Programmarr are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [1.2.4] — unreleased
+## [1.2.4] — 2026-12-05
+
+### Added
+
+- **`create.py --delete-only N1,N2`** (#24). For CLI users: only the listed channel numbers are
+  deleted, and every other channel is kept. The web app's Nuke uses it. Without it, `create.py`
+  works as before.
 
 ### Fixed
 
-- **The Dashboard guide has one scrollbar** (#25). The row of times above the guide drew its own
-  horizontal scrollbar, so the guide showed two. The time row still scrolls along with the guide,
-  but only the guide's own scrollbar is shown.
-
-- **Error messages are plain text** (#14). A red error pop-up showed the server's raw reply, like
-  `{"detail":"A channel needs a name"}`. It now shows just the message. Errors when starting a
-  deploy or other streamed step now say what went wrong instead of only an HTTP code.
-
-- **The channel editor warns about a blank name** (#10). The Name field now says "A channel needs a
-  name" while it's empty, and Save and Apply stays greyed out until it's filled.
-
-- **Names with accents save correctly on Windows** (#12). Programmarr read some of its files
-  (channels.json, config.json, the live-channel state files) in Windows' own text encoding instead
-  of UTF-8, so saving a channel in the editor could turn "Café" into "CafÃ©". Every text file is
-  now read and written as UTF-8. Docker installs were not affected.
-
-- **The Add box follows a changed Tunarr** (#20). After changing the Tunarr address in Settings,
-  the channel editor's Add box kept showing the old Tunarr's library for up to five minutes. It now
-  reads the new Tunarr straight away. The rule pick-lists (genres, studios and so on) do the same
-  when the Plex or Jellyfin address changes. Repeat lookups on the same server still reuse the
-  last read, so Tunarr isn't read any more often than before.
-
-- **The update banner checks this fork's releases** (part of #13). It was checking the original
-  project's releases, so it never offered this fork's updates.
-
-- **Saving in the channel editor keeps a pinned icon** (#4). Save dropped the icon picked with the
-  editor's icon control, so the next art pass could replace it. It now stays until you change it
-  there or click "Reset to automatic".
-
-- **The bulk channel save remembers renames** (#9). `PUT /api/channels` now tracks a renamed
-  channel's old name the way the editor's Save does, so Save and Apply can still find it in
-  Tunarr. A blank channel name is refused. Nothing in the app uses this route today.
-
-- **The Channels page's trash button says what it does** (#17). It's now "Stop managing": it
-  removes the channel from Programmarr only, and the channel keeps playing in Tunarr and Plex
-  (shown as "Not managed by Programmarr"). The confirm explains that to delete it from Tunarr
-  instead, you click Cancel, then untick it in the Planner and run Build Channels; once it's no
-  longer managed, it can only be deleted in Tunarr itself. If the Planner still has it ticked,
-  the next Build Channels will try to make a second copy.
-
-- **Build Channels only deletes its own channel** (#6). When you untick a channel in the Planner,
-  Build Channels deleted whatever channel was on that number in Tunarr, even one that had been
-  renamed or replaced there. It now checks the name first (the channel's name, or a rename saved
-  in the editor but not applied yet). If Tunarr has a different channel on that number, it's left
-  alone and not touched at all, and the log says so ("Skipped deleting #N 'X': Tunarr has 'Y'
-  there — left alone"). See Changed for what happens to Programmarr's record of it.
-
-- **Build Channels can't get stuck or half-save** (#21). If something went wrong partway through
-  Build Channels, the deploy screen could keep spinning forever, and Programmarr's channel list
-  (channels.json) could be left half-written. Now:
-  - the deploy screen always finishes, and shows what went wrong in its log (also when the
-    connection drops, or when the run is refused before it starts);
-  - a failed channel update is reported for that channel and the others still go ahead;
-  - if the library can't be read from Tunarr, nothing is changed and your Planner picks are kept
-    for another try;
-  - the channel list is saved all at once, so it's either the old one or the new one, never half
-    of each, and your Planner picks are only cleared once it's saved;
-  - a new channel that was skipped because none of its content was found in Tunarr isn't added
-    to the channel list, so the next Build Channels tries it again;
-  - if the channel list can't be saved after Tunarr was changed, the log says so and asks you not
-    to run Build Channels again until it's fixed;
-  - a removed channel that was already gone from Tunarr is reported as "already gone" instead of
-    "Deleted".
-  Nuke's channel-list save is all-at-once too.
-
 - **Nuke no longer deletes channels made directly in Tunarr** (#24). A Nuke deleted every channel
   in Tunarr, including ones you made there yourself (shown as "Not managed by Programmarr"). It
-  now wipes only Programmarr's own channels and keeps those. A channel counts as Programmarr's
-  only if its number and name match Programmarr's record (or a rename saved in the editor), so a
-  channel that was replaced or renamed in Tunarr is kept too, and Programmarr drops its
-  out-of-date record (the log says so). If Tunarr's channel list can't be read, the Nuke is
-  refused and nothing is deleted, because Programmarr can't tell which channels are its own. The
-  preview before a Nuke now lists every channel it deletes (it used to call channels the Planner
-  hadn't built "untouched", though a Nuke deleted them) and the channels it keeps. A Nuke now
-  deletes only the exact channels it listed before starting, so a channel you create in Tunarr
-  while the Nuke runs is kept too. For the CLI, `create.py` has a new `--delete-only N1,N2`
-  option that does the same; without it, `create.py` works as before.
+  now deletes only Programmarr's own channels and keeps the rest:
+  - a channel counts as Programmarr's only if its number and name match Programmarr's record (or
+    a rename saved in the editor but not applied yet). A channel that was replaced or renamed in
+    Tunarr is kept, and Programmarr drops its out-of-date record (the log says so). With Plex and
+    Jellyfin both set up, only this server's records are dropped; the other server's wait for
+    that server's own run;
+  - a Nuke deletes only the exact channels it listed before starting, so a channel you create in
+    Tunarr while the Nuke runs is kept too;
+  - if Tunarr's channel list can't be read, the Nuke is refused and nothing is deleted, because
+    Programmarr can't tell which channels are its own. The Nuke card warns about this before you
+    start;
+  - the preview before a Nuke lists every channel it deletes (it used to call channels the
+    Planner hadn't built "untouched", though a Nuke deleted them) and the channels it keeps.
 
 - **Nuke numbers new channels above the ones it keeps** (#24). A Nuke numbered from #1, on top
   of any channel it kept. With Plex and Jellyfin both set up it numbered on top of the other
@@ -107,24 +51,83 @@ All notable changes to Programmarr are documented here. This project follows
   for a server that's no longer set up (the card says how many, e.g. "including 4 Jellyfin
   channels"). The other server's channels are only kept while both servers are set up.
 
+- **Build Channels only deletes its own channel** (#6). When you untick a channel in the Planner,
+  Build Channels deleted whatever channel was on that number in Tunarr, even one that had been
+  renamed or replaced there. It now checks the name first (the channel's name, or a rename saved
+  in the editor but not applied yet). If Tunarr has a different channel on that number, it's left
+  alone, the log says so ("Skipped deleting #N 'X': Tunarr has 'Y' there — left alone") and the
+  run counts it as an error. Programmarr also forgets the channel it had there (removed from its
+  channel list and from the Planner's list of channels it built), because keeping the record
+  would make every later Build Channels refuse again. The channel that is in Tunarr shows on the
+  Channels page as "Not managed by Programmarr".
+
+- **Build Channels can't get stuck or half-save** (#21). If something went wrong partway through
+  Build Channels, the deploy screen could keep spinning forever, and Programmarr's channel list
+  (channels.json) could be left half-written. Now:
+  - the deploy screen always finishes, and shows what went wrong in its log (also when the
+    connection drops, or when the run is refused before it starts);
+  - a failed channel update is reported for that channel and the others still go ahead;
+  - if the library can't be read from Tunarr, nothing is changed and your Planner picks are kept
+    for another try;
+  - the channel list is saved all at once, so it's either the old one or the new one, never half
+    of each, and your Planner picks are only cleared once it's saved. Nuke saves it the same way;
+  - a new channel that was skipped because none of its content was found in Tunarr isn't added
+    to the channel list, so the next Build Channels tries it again;
+  - if the channel list can't be saved after Tunarr was changed, the log says so and asks you not
+    to run Build Channels again until it's fixed;
+  - a removed channel that was already gone from Tunarr is reported as "already gone" instead of
+    "Deleted".
+
+- **Saving in the channel editor keeps a pinned icon** (#4). Save dropped the icon picked with the
+  editor's icon control, so the next art pass could replace it. It now stays until you change it
+  there or click "Reset to automatic".
+
+- **The bulk channel save remembers renames** (#9). `PUT /api/channels` now tracks a renamed
+  channel's old name the way the editor's Save does, so Save and Apply can still find it in
+  Tunarr. A blank channel name is refused. Nothing in the app uses this route today.
+
+- **The channel editor warns about a blank name** (#10). The Name field now says "A channel needs a
+  name" while it's empty, and Save and Apply stays greyed out until it's filled.
+
+- **Names with accents save correctly on Windows** (#12). Programmarr read some of its files
+  (channels.json, config.json, the live-channel state files) in Windows' own text encoding instead
+  of UTF-8, so saving a channel in the editor could turn "Café" into "CafÃ©". Every text file is
+  now read and written as UTF-8. Docker installs were not affected.
+
+- **The Add box follows a changed Tunarr** (#20). After changing the Tunarr address in Settings,
+  the channel editor's Add box kept showing the old Tunarr's library for up to five minutes. It now
+  reads the new Tunarr straight away. The rule pick-lists (genres, studios and so on) do the same
+  when the Plex or Jellyfin address changes. Repeat lookups on the same server still reuse the
+  last read, so Tunarr isn't read any more often than before.
+
+- **Error messages are plain text** (#14). A red error pop-up showed the server's raw reply, like
+  `{"detail":"A channel needs a name"}`. It now shows just the message. Errors when starting a
+  deploy or other streamed step now say what went wrong instead of only an HTTP code.
+
+- **The Dashboard guide has one scrollbar** (#25). The row of times above the guide drew its own
+  horizontal scrollbar, so the guide showed two. The time row still scrolls along with the guide,
+  but only the guide's own scrollbar is shown.
+
+- **The update banner checks this fork's releases** (part of #13). It was checking the original
+  project's releases, so it never offered this fork's updates.
+
 ### Changed
 
-- **Build Channels drops its record of a channel that's been replaced in Tunarr** (#6). When it
-  won't delete a channel because Tunarr has a different one on that number, Programmarr also
-  forgets the channel it had there (removed from its channel list and from the Planner's list of
-  channels it built), and the run counts it as an error. Keeping the record would make every
-  later Build Channels refuse again. The channel that is in Tunarr stays as it is and shows on
-  the Channels page as "Not managed by Programmarr".
-
-- **`docker-compose.yml` pulls `ghcr.io/fatman032/programmarr:latest`.** README, the CLI guide,
-  the issue-form links and the Wikidata User-Agent now point at this fork too. The CLI guide no
-  longer says the scripts need nothing beyond Python itself: install
-  `backend/requirements.txt` first (Pillow draws the channel badges).
 - **An existing channel's number can't be changed**, in the channel editor or through
   `PUT /api/channels/{number}` (#3). The editor let you type a new number for a channel that
   already exists, which put Programmarr's record out of step with Tunarr and the Plex guide. The
   number now shows read-only, and the save ignores any other number. Only a new channel asks for
   a number.
+- **The Channels page's trash button says what it does** (#17). It's now "Stop managing": it
+  removes the channel from Programmarr only, and the channel keeps playing in Tunarr and Plex
+  (shown as "Not managed by Programmarr"). The confirm explains that to delete it from Tunarr
+  instead, you click Cancel, then untick it in the Planner and run Build Channels; once it's no
+  longer managed, it can only be deleted in Tunarr itself. If the Planner still has it ticked,
+  the next Build Channels will try to make a second copy. What the button does is unchanged.
+- **`docker-compose.yml` pulls `ghcr.io/fatman032/programmarr:latest`** (#11). README, the CLI guide,
+  the issue-form links and the Wikidata User-Agent now point at this fork too. The CLI guide no
+  longer says the scripts need nothing beyond Python itself: install
+  `backend/requirements.txt` first (Pillow draws the channel badges).
 - Internal: the GitHub Actions workflows moved to the Node 24 versions of their actions.
 
 ### Notes
