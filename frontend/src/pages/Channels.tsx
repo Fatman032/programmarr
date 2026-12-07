@@ -368,8 +368,7 @@ function ChannelModal({
   // Look the title up in the library first, so what gets saved is the exact item:
   //   one match  -> saved with the item's own numbers;
   //   several    -> ask which one (the two Aladdins);
-  //   none       -> refused: nothing is added, so a channel never names something that isn't there.
-  // If Tunarr can't be asked (down, not set up), nothing is added either.
+  //   none       -> added as typed, exactly like before.
   async function addItem() {
     const text = entryText();
     if (!text || looking) return;
@@ -386,19 +385,13 @@ function ChannelModal({
       const { matches } = await api.lookupLibrary(title, kind, chServer);
       if (matches.length === 1) return pushRow(rowFromEntry(matches[0].entry));
       if (matches.length > 1) return setChoices({ text, matches });
-      notifications.show({
-        color: 'red',
-        message: `"${title}" isn't in your Tunarr library. Check the spelling, or if you just added it to ${ruleServer}, wait for Tunarr to pick it up, then try again.`,
-      });
-    } catch (e) {
-      // A TypeError is fetch failing: Programmarr itself didn't answer. Otherwise the server says why.
-      const message = e instanceof TypeError
-        ? "Can't reach Programmarr — check it's running, then try again."
-        : (e instanceof Error && e.message) || "Can't reach Tunarr — check it's running, then try again.";
-      notifications.show({ color: 'red', message });
+      notifications.show({ color: 'yellow', message: `"${title}" isn't in your Tunarr library — added as typed.` });
+    } catch {
+      // Tunarr unreachable or not configured: keep the old behaviour instead of blocking the add.
     } finally {
       setLooking(false);
     }
+    pushRow({ label: text, raw: null });
   }
 
   function removeItem(i: number) {

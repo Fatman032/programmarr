@@ -148,15 +148,14 @@ async def apply_channel(number: int):
     plex_url = cfg.get("plex_url", "").rstrip("/")
     plex_token = cfg.get("plex_token", "")
     if not tunarr_url:
-        raise HTTPException(400, TUNARR_NOT_SET_UP)
+        raise HTTPException(400, "Tunarr not configured")
 
     def _do():
         # The library read the editor's check did when it opened (its server only) — not a second
         # full read of Tunarr. Something added to the library in the last few minutes joins at the
-        # next refresh, the way a live rule's new titles do. This writes to Tunarr, so a read older
-        # than a few minutes is never used: it reads now instead.
+        # next refresh, the way a live rule's new titles do.
         movie_map, show_map, id_index = _cached_library(
-            tunarr_url, servers={channel_engine.channel_server(ch, plex_url, plex_token)}, allow_stale=False)
+            tunarr_url, servers={channel_engine.channel_server(ch, plex_url, plex_token)})
 
         plex_sections, collection_cache = [], {}
         if any(isinstance(it, dict) and "collection" in it for it in ch.get("content", [])):
@@ -317,48 +316,12 @@ async def channel_icon(number: int, body: dict):
 # Reading Tunarr's library is heavy: Tunarr builds every program of every library into one
 # answer (a big Plex TV library took ~50 s and ~2.5 GB of Tunarr's memory), and several at once
 # ran Tunarr out of memory. So one read serves the Add box, the editor's check, the channel list's
-# checks AND Save and Apply, and a read covers only the servers it's for.
-#
-# A read is fresh for a few minutes, then STALE. Readers (the Add box, the checks) are still served
-# a stale read at once, after a quick check that Tunarr answers at all (so an Add never claims a
-# title from a Tunarr that's down), and ONE background re-read replaces it — never started while a
-# build, Nuke or Apply holds deploy_lock. Save and Apply writes to Tunarr, so it never uses a stale
-# read (`allow_stale=False`): it reads now, as before. With no read at all, a caller waits.
+# checks AND Save and Apply for a few minutes, and a read covers only the servers it's for.
 _INDEX_TTL_SECONDS = 300
-_PING_TIMEOUT_SECONDS = 2
-TUNARR_UNREACHABLE = "Can't reach Tunarr — check it's running, then try again."
-TUNARR_NOT_SET_UP = "Tunarr isn't set up. Add its address in Settings, then try again."
-# (tunarr_url, frozenset of servers) -> {"at": monotonic time the read finished,
-# "index": (movie_map, show_map, id_index)}. Keyed by the Tunarr URL so a Tunarr changed in
-# Settings is read fresh, never served the old library.
+# (tunarr_url, frozenset of servers) -> {"at": monotonic time, "index": (movie_map, show_map, id_index)}.
+# Keyed by the Tunarr URL so a Tunarr changed in Settings is read fresh, not served the old library.
 _index_cache = {}
-_index_lock = threading.Lock()   # guards the cache state above; never held during a read
-_read_lock = threading.Lock()    # one library read from here at a time, background ones included
-_rebuilding = set()              # cache keys with a background re-read running
-_rebuild_failed = {}             # cache key -> monotonic time its last background re-read failed
-_RETRY_AFTER_FAILURE_SECONDS = 60
-
-
-class TunarrUnreachable(channel_engine.ChannelEngineError):
-    """Tunarr didn't answer the quick check before a stale library read was served."""
-
-
-def _tunarr_reachable(tunarr_url):
-    """A tiny request (Tunarr's version), short timeout. Any answer below 500 counts — an old
-    Tunarr without /api/version answers 404 and is still up."""
-    status = channel_engine._endpoint_status(tunarr_url, "/api/version", timeout=_PING_TIMEOUT_SECONDS)
-    return status is not None and status < 500
-
-
-def _deploy_running():
-    """A build, Nuke or Apply holds deploy_lock: no background library read is started then."""
-    return scheduler.deploy_lock.locked()
-
-
-def _spawn(target, *args):
-    t = threading.Thread(target=target, args=args, daemon=True)
-    t.start()
-    return t
+_index_lock = threading.Lock()
 
 
 def _saved_channel_servers():
@@ -367,100 +330,22 @@ def _saved_channel_servers():
                                           cfg.get("plex_token", ""))
 
 
-def _find_cached(url, want, since=None):
-    """(key, entry, stale) of a read of this Tunarr covering `want` — a fresh one first — or None.
-    With `since`, only a read that finished at or after it. Call with _index_lock held."""
-    now, found = time.monotonic(), None
-    for key, entry in _index_cache.items():
-        if key[0] == url and want <= key[1] and (since is None or entry["at"] >= since):
-            if now - entry["at"] <= _INDEX_TTL_SECONDS:
-                return key, entry, False
-            found = found or (key, entry, True)
-    return found
-
-
-def _store(key, index):
-    """Call with _index_lock held."""
-    for k in [k for k in _index_cache if k[0] != key[0]]:
-        del _index_cache[k]   # an old Tunarr's library is never served again
-    _index_cache[key] = {"at": time.monotonic(), "index": index}
-
-
-def _rebuild(tunarr_url, key):
-    """The background re-read of a stale entry. On success it replaces the entry (unless the cache
-    moved to another Tunarr meanwhile); on failure the old list stays, still stale."""
-    try:
-        with _read_lock:
-            with _index_lock:
-                hit = _find_cached(key[0], key[1])
-                if key not in _index_cache or (hit and not hit[2]):
-                    return   # moved to another Tunarr, or read fresh while this one waited
-            index = channel_engine.build_library_index_with_ids(tunarr_url, set(key[1]) or None)
-        with _index_lock:
-            _rebuild_failed.pop(key, None)
-            if key in _index_cache:
-                _store(key, index)
-    except Exception as e:
-        with _index_lock:
-            _rebuild_failed[key] = time.monotonic()   # don't hammer a failing Tunarr: wait a minute
-        print(f"  ! Background library re-read failed (the last one is still used): "
-              f"{channel_engine.redact_secrets(e)}")
-    finally:
-        with _index_lock:
-            _rebuilding.discard(key)
-
-
-def _start_rebuild(tunarr_url, key):
-    """Start ONE background re-read of `key`, unless one is running, a deploy holds deploy_lock, the
-    entry is gone, or the last one failed under a minute ago. A thread that can't start is logged, not raised: the stale read is served."""
-    if _deploy_running():
-        return
-    with _index_lock:
-        if key in _rebuilding or key not in _index_cache:
-            return
-        failed = _rebuild_failed.get(key)
-        if failed is not None and time.monotonic() - failed < _RETRY_AFTER_FAILURE_SECONDS:
-            return
-        _rebuilding.add(key)
-    try:
-        _spawn(_rebuild, tunarr_url, key)
-    except Exception as e:
-        with _index_lock:
-            _rebuilding.discard(key)
-        print(f"  ! Could not start the background library re-read: {e}")
-
-
-def _cached_library(tunarr_url, refresh=False, servers=None, allow_stale=True):
-    """(movie_map, show_map, id_index) for `servers` (default: the servers the saved channels use).
-    A read of the same Tunarr that covers more servers serves too; a read of a different Tunarr
-    never does. Fresh: served as is. Stale, with `allow_stale`: served once Tunarr answers a quick
-    check (else TunarrUnreachable), with one background re-read. Otherwise — none, stale for a
-    writer, or `refresh` — read now (raises ChannelEngineError if Tunarr can't be read); a read
-    that finished while this one waited for its turn is used instead of reading twice."""
+def _cached_library(tunarr_url, refresh=False, servers=None):
+    """(movie_map, show_map, id_index) for `servers` (default: the servers the saved channels use),
+    read at most once every few minutes. A fresh read of the same Tunarr that covers more servers
+    serves too; a read of a different Tunarr never does."""
     want = frozenset(servers or _saved_channel_servers() or ())
     url = (tunarr_url or "").rstrip("/")
-    asked = time.monotonic()
-    if not refresh:
-        with _index_lock:
-            hit = _find_cached(url, want)
-        if hit:
-            key, entry, stale = hit
-            if not stale:
-                return entry["index"]
-            if allow_stale:
-                if not _tunarr_reachable(url):
-                    raise TunarrUnreachable(TUNARR_UNREACHABLE)
-                _start_rebuild(tunarr_url, key)
-                return entry["index"]
-    with _read_lock:
-        with _index_lock:
-            # refresh: only a read that finished after it was asked for; else any fresh one
-            hit = _find_cached(url, want, since=asked if refresh else None)
-            if hit and not hit[2]:
-                return hit[1]["index"]   # read by someone else while this one waited
+    with _index_lock:
+        now = time.monotonic()
+        if not refresh:
+            for (key_url, key_servers), entry in _index_cache.items():
+                if key_url == url and want <= key_servers and now - entry["at"] <= _INDEX_TTL_SECONDS:
+                    return entry["index"]
         index = channel_engine.build_library_index_with_ids(tunarr_url, set(want) or None)
-        with _index_lock:
-            _store((url, want), index)
+        for key in [k for k in _index_cache if k[0] != url]:
+            del _index_cache[key]   # an old Tunarr's library is never served again
+        _index_cache[(url, want)] = {"at": time.monotonic(), "index": index}
         return index
 
 
@@ -511,22 +396,20 @@ async def library_rule_values(rule: str, kind: str = "movie", refresh: bool = Fa
 async def library_lookup(title: str, kind: str = "", refresh: bool = False, server: str = ""):
     """Every movie/show in the library with exactly this title, each with a ready-to-save
     channel entry that carries its own numbers ({"movie": .., "year": .., "ids": {..}}).
-    One match: the Add box pins it. Several: it asks. None: it refuses the title.
-    With `server` ("plex" / "jellyfin"), only the copies Tunarr plays from that server.
-    400 when Tunarr isn't set up; 503 when it can't be reached or its library can't be read —
-    the box then adds nothing, rather than a title nobody checked."""
+    One match: the Add box pins it. Several: it asks. None: it adds the text as typed.
+    With `server` ("plex" / "jellyfin"), only the copies Tunarr plays from that server."""
     if kind not in ("", "movie", "show"):
         raise HTTPException(400, "kind must be 'movie' or 'show'")
     cfg = _load_config()
     tunarr_url = cfg.get("tunarr_url", "").rstrip("/")
     if not tunarr_url:
-        raise HTTPException(400, TUNARR_NOT_SET_UP)
+        raise HTTPException(400, "Tunarr not configured")
     channel_engine.set_tunarr_auth_from_config(cfg)
     try:
         _, _, index = await asyncio.to_thread(
             _cached_library, tunarr_url, refresh, {server} if server in channel_engine.SERVERS else None)
     except channel_engine.ChannelEngineError as e:
-        raise HTTPException(503, str(e))
+        raise HTTPException(502, str(e))
     if server in channel_engine.SERVERS:
         _, _, index = channel_engine.library_for_server({}, {}, index, server)
     matches = []

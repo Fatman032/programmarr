@@ -135,11 +135,10 @@ def test_tunarr_not_configured_is_a_400(tmp_path, monkeypatch):
     assert e.value.status_code == 400
 
 
-def test_tunarr_down_is_a_503_so_the_box_adds_nothing(server, monkeypatch):
-    """It used to add the typed text anyway, claiming a title nobody could check."""
+def test_tunarr_down_is_a_502_so_the_box_can_fall_back_to_the_typed_text(server, monkeypatch):
     monkeypatch.setattr(channels_router, "_index_cache", {})   # empty: the next read goes to Tunarr
     def boom(url, servers=None): raise channel_engine.ChannelEngineError("Tunarr unreachable")
     monkeypatch.setattr(channel_engine, "build_library_index_with_ids", boom)
     with pytest.raises(HTTPException) as e:
         _lookup(title="Aladdin")
-    assert e.value.status_code == 503 and e.value.detail == "Tunarr unreachable"
+    assert e.value.status_code == 502
