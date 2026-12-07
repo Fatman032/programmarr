@@ -91,6 +91,31 @@ interface PlannerState {
   curate: Record<string, boolean>;         // candidate id → "let AI split by tone"
 }
 
+/** The Planner's starting point, used by "Clear all", a Nuke and a first visit: nothing
+ *  ticked, every genre with enough titles and every decade in play, all toggles off. */
+function plannerDefaults(f: LibraryFacets | null): PlannerStateFile {
+  const minItems = f?.min_items ?? 5;
+  const activeGenres: Record<string, boolean> = {};
+  const activeDecades: Record<string, boolean> = {};
+  (f?.genres?.canonical ?? []).forEach(g => { activeGenres[g.tag] = g.count >= minItems; });
+  (f?.decades ?? []).forEach(d => { activeDecades[d.label] = true; });
+  return {
+    activeGenres, activeDecades, selected: {}, curate: {},
+    aiExtras: false, commEnabled: false, commListId: null, commListIds: [], commPad: '5', autoUpdate: false,
+  };
+}
+
+/** What the Planner opens with: the saved choices, or the defaults when nothing is saved —
+ *  and always the defaults after the user clicked Nuke, because a Nuke starts over. */
+function plannerStateForMode(saved: PlannerStateFile | null, nukeChosen: boolean, f: LibraryFacets | null): PlannerStateFile {
+  if (nukeChosen || !saved || !saved.activeGenres) return plannerDefaults(f);
+  return {
+    ...saved,
+    commListIds: saved.commListIds ?? (saved.commListId ? [saved.commListId] : []),
+    commPad: saved.commPad || '5',
+  };
+}
+
 // ── Shared helpers ─────────────────────────────────────────────────────────────
 
 function ResultsCard({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
@@ -176,11 +201,12 @@ function ModeCard({ icon, title, desc, active, onClick }: {
   );
 }
 
-function SetupStep({ setup, onChange, onDone, onNuke }: {
+function SetupStep({ setup, onChange, onDone, onNuke, onEdit }: {
   setup: SetupState;
   onChange: (patch: Partial<SetupState>) => void;
   onDone: () => void;
-  onNuke: () => void;
+  onNuke: () => void;   // the user clicked Nuke (not Setup's automatic default)
+  onEdit: () => void;   // the user clicked Add/Edit
 }) {
   const [hasTmdb, setHasTmdb] = useState(false);
   // Each channel plays from ONE server. With both set up, you pick which for this run.
@@ -281,7 +307,7 @@ function SetupStep({ setup, onChange, onDone, onNuke }: {
     const nums = mode === 'nuke' ? new Set<number>() : new Set(tunarrChannels.map(c => c.number));
     setCheckedNums(nums);
     onChange({ mode, protectedNums: [...nums], start: calcStart(mode, nums) });
-    if (mode === 'nuke') onNuke();
+    if (mode === 'nuke') onNuke(); else onEdit();
   }
 
   function toggleChannel(num: number, checked: boolean) {
@@ -902,10 +928,11 @@ function FranchiseCard({ franchise, isSelected, checkedTitles, live, onToggle, o
   );
 }
 
-function PlannerStep({ planner, setPlanner, setup, aiExtras, setAiExtras, onDone }: {
+function PlannerStep({ planner, setPlanner, setup, nukeChosen, aiExtras, setAiExtras, onDone }: {
   planner: PlannerState;
   setPlanner: (p: PlannerState | ((prev: PlannerState) => PlannerState)) => void;
   setup: SetupState;
+  nukeChosen: boolean;  // the user clicked Nuke: start from the defaults, restore nothing
   aiExtras: boolean;
   setAiExtras: (v: boolean) => void;
   onDone: () => void;
@@ -1102,44 +1129,34 @@ function PlannerStep({ planner, setPlanner, setup, aiExtras, setAiExtras, onDone
     // are in parent state — just mark restore complete so the debounced save can run.
     if (planner.loaded) { setLoading(false); restoredRef.current = true; return; }
 
+    // A restore that finishes after the Planner unmounted must not write into parent state.
+    let cancelled = false;
     Promise.all([
       api.getFacets(),
       api.getPlannerState(setup.server).catch(() => null),
       api.getProgrammingBlocks().catch(() => [] as ProgrammingBlock[]),
     ])
       .then(([f, savedState, blocks]) => {
+        if (cancelled) return;
         setProgrammingBlocks(blocks);
         if (!f.exists) { setError('Run Export first.'); return; }
-        const minItems = f.min_items ?? 5;
+        // Saved choices are restored, unless the user clicked Nuke: then the Planner starts
+        // from the defaults (the autosave below writes them over the old picks; the server
+        // keeps managed_names). Setup's automatic Nuke on an empty Tunarr doesn't count.
+        const s = plannerStateForMode(savedState as PlannerStateFile | null, nukeChosen, f);
+        setAiExtras(s.aiExtras);
+        setCommEnabled(s.commEnabled);
+        setCommListIds(s.commListIds ?? []);
+        setCommPad(s.commPad);
+        setAutoUpdate(s.autoUpdate);
 
-        let activeGenres: Record<string, boolean> = {};
-        let activeDecades: Record<string, boolean> = {};
-        let selected: Record<string, CandidateSpec> = {};
-        let curate: Record<string, boolean> = {};
-
-        if (savedState && (savedState as PlannerStateFile).activeGenres) {
-          // Restore prior planner intent (any mode — picks are always sticky).
-          const s = savedState as PlannerStateFile;
-          activeGenres = s.activeGenres;
-          activeDecades = s.activeDecades;
-          selected = s.selected;
-          curate = s.curate;
-          setAiExtras(s.aiExtras);
-          setCommEnabled(s.commEnabled);
-          setCommListIds(s.commListIds ?? (s.commListId ? [s.commListId] : []));
-          setCommPad(s.commPad || '5');
-          setAutoUpdate(s.autoUpdate);
-        } else {
-          // No saved state: default genres/decades from facets.
-          (f.genres?.canonical ?? []).forEach(g => { activeGenres[g.tag] = g.count >= minItems; });
-          (f.decades ?? []).forEach(d => { activeDecades[d.label] = true; });
-        }
-
-        setPlanner({ ...planner, facets: f, activeGenres, activeDecades, selected, curate, loaded: true });
+        setPlanner({ ...planner, facets: f, activeGenres: s.activeGenres, activeDecades: s.activeDecades,
+          selected: s.selected, curate: s.curate, loaded: true });
         restoredRef.current = true;
       })
-      .catch(e => setError(e.message))
-      .finally(() => setLoading(false));
+      .catch(e => { if (!cancelled) setError(e.message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1314,17 +1331,13 @@ function PlannerStep({ planner, setPlanner, setup, aiExtras, setAiExtras, onDone
   }
 
   function doReset() {
-    const minItems = f?.min_items ?? 5;
-    const defaultGenres: Record<string, boolean> = {};
-    const defaultDecades: Record<string, boolean> = {};
-    (f?.genres?.canonical ?? []).forEach(g => { defaultGenres[g.tag] = g.count >= minItems; });
-    (f?.decades ?? []).forEach(d => { defaultDecades[d.label] = true; });
-    patch({ selected: {}, curate: {}, activeGenres: defaultGenres, activeDecades: defaultDecades });
-    setAiExtras(false);
-    setCommEnabled(false);
-    setCommListIds([]);
-    setCommPad('5');
-    setAutoUpdate(false);
+    const d = plannerDefaults(f);
+    patch({ selected: d.selected, curate: d.curate, activeGenres: d.activeGenres, activeDecades: d.activeDecades });
+    setAiExtras(d.aiExtras);
+    setCommEnabled(d.commEnabled);
+    setCommListIds(d.commListIds ?? []);
+    setCommPad(d.commPad);
+    setAutoUpdate(d.autoUpdate);
     api.deletePlannerState(setup.server).catch(() => {});
     restoredRef.current = false;
     setTimeout(() => { restoredRef.current = true; }, 0);
@@ -2790,13 +2803,22 @@ export default function Run() {
   });
   const [planner, setPlanner] = useState<PlannerState>(blankPlanner);
   const [aiExtras, setAiExtras] = useState(false);
+  // Set only by a click on the Nuke card, cleared by a click on Add/Edit. Setup's automatic
+  // Nuke on an empty Tunarr leaves it alone, so the saved picks still come back then. The
+  // Planner only sees it while the mode is still Nuke: going back to Setup can switch the
+  // mode to Edit without a click (its first-load default), and Edit must restore the picks.
+  const [nukeChosen, setNukeChosen] = useState(false);
 
   const { method, includeCollections } = setup;
 
-  // Called when the user clicks Nuke: clears checked candidates and the AI Extras toggle.
-  // genres/decades/comm/autoUpdate are preserved — only selections are reset.
+  // Called when the user clicks Nuke (the Planner isn't on screen then — the Stepper mounts
+  // only the Setup step). Drops the in-memory picks so the Planner reloads when it next opens:
+  // with nukeChosen it starts from plannerDefaults (same as "Clear all"); if the user clicks
+  // Edit first, it restores the saved picks, which this never touches. AI Extras goes off now
+  // so its step leaves the stepper.
   function handleNuke() {
-    setPlanner(p => ({ ...p, selected: {}, curate: {} }));
+    setNukeChosen(true);
+    setPlanner(blankPlanner);
     setAiExtras(false);
   }
 
@@ -2831,9 +2853,9 @@ export default function Run() {
         {steps.map(s => (
           <Stepper.Step key={s.key} label={s.label} description={s.desc}>
             <Box mt="lg">
-              {s.key === 'setup' && <SetupStep setup={setup} onChange={patchSetup} onDone={next} onNuke={handleNuke} />}
+              {s.key === 'setup' && <SetupStep setup={setup} onChange={patchSetup} onDone={next} onNuke={handleNuke} onEdit={() => setNukeChosen(false)} />}
               {s.key === 'export' && <ExportStep onDone={next} server={setup.server} />}
-              {s.key === 'planner' && <PlannerStep planner={planner} setPlanner={setPlanner} setup={setup} aiExtras={aiExtras} setAiExtras={setAiExtras} onDone={next} />}
+              {s.key === 'planner' && <PlannerStep planner={planner} setPlanner={setPlanner} setup={setup} nukeChosen={nukeChosen && setup.mode === 'nuke'} aiExtras={aiExtras} setAiExtras={setAiExtras} onDone={next} />}
               {s.key === 'discover' && <DiscoverStep discover curatePools={curatePools} onDone={next} />}
               {s.key === 'collections' && <CollectionsStep start={setup.start} onDone={next} server={setup.server} />}
               {s.key === 'deploy' && <DeployStep setup={setup} />}

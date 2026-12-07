@@ -2622,8 +2622,11 @@ def get_draft():
 def get_planner_state(server: str = ""):
     """Return the persisted Planner intent (data/planner_state.json), or {} if absent.
 
-    Saved after every successful Build; restored when the user opens Add/Edit mode.
-    Cleared (file deleted) when the user chooses Nuke. Kept per server (`server`).
+    Autosaved as the user changes the Planner; restored when it opens. After the user clicks
+    the Nuke card (and the mode is still Nuke) the Planner instead opens with its defaults and
+    the autosave writes them over the old picks, keeping "managed_names"; the file is never
+    deleted for a Nuke. Setup's automatic Nuke on an empty Tunarr restores the picks as usual.
+    Kept per server (`server`).
     """
     p = _planner_state_path(server)
     if not p.exists():
@@ -2663,7 +2666,8 @@ def save_planner_state(state: dict, server: str = ""):
 
 @router.delete("/pipeline/planner-state")
 def delete_planner_state(server: str = ""):
-    """Clear the Planner memory for one server (called on Nuke, so the next Add/Edit starts blank)."""
+    """Clear the Planner memory for one server, "managed_names" included (the Planner's
+    "Clear all" button). A Nuke doesn't call this — see get_planner_state."""
     p = _planner_state_path(server)
     if p.exists():
         p.unlink()

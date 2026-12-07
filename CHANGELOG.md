@@ -51,6 +51,11 @@ All notable changes to Programmarr are documented here. This project follows
   for a server that's no longer set up (the card says how many, e.g. "including 4 Jellyfin
   channels"). The other server's channels are only kept while both servers are set up.
 
+- **Choosing Nuke starts the Planner from scratch.** Choosing Nuke on the Setup screen left the
+  Planner showing your old picks the next time it opened. It now opens with nothing ticked, the
+  genres and decades back to their defaults, and AI, commercials and auto-update off (the same as
+  "Clear all"). Choosing Add/Edit instead still brings your saved picks back.
+
 - **Build Channels only deletes its own channel** (#6). When you untick a channel in the Planner,
   Build Channels deleted whatever channel was on that number in Tunarr, even one that had been
   renamed or replaced there. It now checks the name first (the channel's name, or a rename saved

@@ -395,8 +395,8 @@ AI" toggle is on; Collections only if opted in.
 **Durable rules (these outlive any refactor of the step components):**
 - **Deploy mode is a binary chosen on the Setup screen:**
   - **🧨 Nuke** — wipe all managed channels (those in `channels.json`) and build fresh. Uses the
-    `deploy-selective` path (create.py wipe+rebuild). **Nuke only affects deploy behavior — it does
-    NOT reset Planner picks.** What it keeps (passed to create.py as `--protect`; the CLI itself is
+    `deploy-selective` path (create.py wipe+rebuild). **Choosing Nuke also starts the Planner over** (see
+    "Planner picks are always sticky" below). What it keeps (passed to create.py as `--protect`; the CLI itself is
     unchanged): **channels not managed by Programmarr** always — `_unmanaged_channels`, one read of
     Tunarr's channel list: a Tunarr channel is managed only if a `channels.json` entry on its number
     carries its name (`guard_names`, so a pending rename counts); a number holding an unmanaged
@@ -428,12 +428,19 @@ AI" toggle is on; Collections only if opted in.
 - **Planner picks are always sticky** (`data/planner_state.json`):
   - **Saved on every change** via a debounced (~500ms) PUT in `PlannerStep` (guarded by
     `restoredRef` so the first-mount restore never overwrites the file).
-  - **Restored on every Planner mount** (both Nuke and Edit modes) — `isEdit` gate removed.
-  - **Nuke clears candidate selections** — `handleNuke` resets `selected`, `curate`, and
-    `aiExtras`; genres/decades/comm/autoUpdate are preserved. The debounced save persists the
-    blank selections to `planner_state.json` automatically.
-  - **"Clear all"** in the Planner build bar does a full reset: clears `selected`, `curate`,
-    active genre/decade toggles and all batch toggles to defaults, then calls
+  - **Restored when the Planner loads** (`plannerStateForMode`), unless the user chose Nuke.
+  - **Choosing Nuke starts over** — only a click on the Nuke card (`handleNuke` sets
+    `nukeChosen`; a click on Add/Edit clears it; the Planner only sees it while `setup.mode` is
+    still `nuke`). Setup's automatic Nuke on an empty Tunarr doesn't count, so the saved picks
+    still come back then. With `nukeChosen` the Planner
+    restores nothing: picks, `curate`, AI, genres/decades, commercials and auto-update all start
+    from `plannerDefaults` (the same defaults "Clear all" uses), and the debounced save writes
+    them over the old picks. `handleNuke` drops the in-memory picks (and turns `aiExtras` off)
+    so the Planner reloads; it writes nothing, so choosing Edit before opening the Planner
+    restores the saved picks. Nuke never calls `DELETE /pipeline/planner-state` — the PUT keeps
+    `managed_names`, which deploy-preview and surgical-deploy rely on. The restore is cancelled
+    if the Planner unmounts before it finishes.
+  - **"Clear all"** in the Planner build bar does a full reset to `plannerDefaults`, then calls
     `DELETE /pipeline/planner-state`.
   Contains: `activeGenres, activeDecades, selected, curate, aiExtras, commEnabled, commListId,
   commPad, autoUpdate`. API: `GET/PUT/DELETE /api/pipeline/planner-state`.
