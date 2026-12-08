@@ -54,7 +54,9 @@ All notable changes to Programmarr are documented here. This project follows
 - **Choosing Nuke starts the Planner from scratch.** Choosing Nuke on the Setup screen left the
   Planner showing your old picks the next time it opened. It now opens with nothing ticked, the
   genres and decades back to their defaults, and AI, commercials and auto-update off (the same as
-  "Clear all"). Choosing Add/Edit instead still brings your saved picks back.
+  "Clear all"). Your old picks are kept until the Nuke deploy succeeds, and only then replaced by
+  the picks you made for it: backing out (going back to Setup, choosing Add/Edit, or leaving the
+  page) or a Nuke that fails changes nothing, and Add/Edit still brings your saved picks back.
 
 - **Build Channels only deletes its own channel** (#6). When you untick a channel in the Planner,
   Build Channels deleted whatever channel was on that number in Tunarr, even one that had been

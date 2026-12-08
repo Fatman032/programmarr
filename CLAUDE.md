@@ -427,21 +427,33 @@ AI" toggle is on; Collections only if opted in.
   - An **Advanced** disclosure under Edit mode lets a power user force-wipe specific channels.
 - **Planner picks are always sticky** (`data/planner_state.json`):
   - **Saved on every change** via a debounced (~500ms) PUT in `PlannerStep` (guarded by
-    `restoredRef` so the first-mount restore never overwrites the file).
+    `restoredRef` so the first-mount restore never overwrites the file) — except after a Nuke
+    click (below).
   - **Restored when the Planner loads** (`plannerStateForMode`), unless the user chose Nuke.
-  - **Choosing Nuke starts over** — only a click on the Nuke card (`handleNuke` sets
-    `nukeChosen`; a click on Add/Edit clears it; the Planner only sees it while `setup.mode` is
-    still `nuke`). Setup's automatic Nuke on an empty Tunarr doesn't count, so the saved picks
-    still come back then. With `nukeChosen` the Planner
-    restores nothing: picks, `curate`, AI, genres/decades, commercials and auto-update all start
-    from `plannerDefaults` (the same defaults "Clear all" uses), and the debounced save writes
-    them over the old picks. `handleNuke` drops the in-memory picks (and turns `aiExtras` off)
-    so the Planner reloads; it writes nothing, so choosing Edit before opening the Planner
-    restores the saved picks. Nuke never calls `DELETE /pipeline/planner-state` — the PUT keeps
-    `managed_names`, which deploy-preview and surgical-deploy rely on. The restore is cancelled
-    if the Planner unmounts before it finishes.
+    The restore is cancelled if the Planner unmounts before it finishes. Picks in memory carry
+    `loadedFor` (`plannerLoadKey`: Nuke-or-Edit + server); `Run` keys `PlannerStep` on it, so a
+    mode or server change remounts and restores afresh, and the autosave never writes picks
+    that weren't restored for the current key (no blanks, no leftover Nuke picks). Setup's
+    Continue waits for its Tunarr read, and that read is ignored once Setup unmounts, so its
+    default mode can't flip under an open Planner.
+  - **Choosing Nuke starts over, but saves nothing until the Nuke succeeds** — only a click on
+    the Nuke card counts (`handleNuke` sets `nukeChosen`; the Planner and Deploy only see it
+    while `setup.mode` is still `nuke`). Setup's automatic Nuke on an empty Tunarr doesn't
+    count: the saved picks restore and autosave as usual then. With `nukeChosen` the Planner
+    opens with `plannerDefaults` (picks, `curate`, AI, genres/decades, commercials and
+    auto-update — the same defaults "Clear all" uses) and **writes nothing**: no autosave, no
+    save on build, no DELETE. Its build hands the picks (with the server they were built for —
+    the draft's) up to `Run` as `nukePicks`, held in memory, so they survive moving between
+    steps. `DeployStep` PUTs them only after `deploy-selective` ends with `done` 0 — that PUT
+    keeps the `managed_names` the reconcile just wrote (the PUT keeps them when the body omits
+    them); a failed or refused Nuke saves nothing. Backing out changes nothing: leaving Nuke
+    (`leaveNuke` — a click on Add/Edit, or Setup switching the mode back to Edit when the user
+    returns to it) drops `nukeChosen`, `nukePicks` and the in-memory picks so Edit restores the
+    saved picks; changing the server or method drops `nukePicks`; leaving the Run page drops
+    everything.
   - **"Clear all"** in the Planner build bar does a full reset to `plannerDefaults`, then calls
-    `DELETE /pipeline/planner-state`.
+    `DELETE /pipeline/planner-state` (which also drops `managed_names`) — except in Nuke mode,
+    where it resets in memory only.
   Contains: `activeGenres, activeDecades, selected, curate, aiExtras, commEnabled, commListId,
   commPad, autoUpdate`. API: `GET/PUT/DELETE /api/pipeline/planner-state`.
 - **The Planner is deterministic:** selected candidates post as `CandidateSpec[]` to

@@ -2624,9 +2624,10 @@ def get_planner_state(server: str = ""):
 
     Autosaved as the user changes the Planner; restored when it opens. After the user clicks
     the Nuke card (and the mode is still Nuke) the Planner instead opens with its defaults and
-    the autosave writes them over the old picks, keeping "managed_names"; the file is never
-    deleted for a Nuke. Setup's automatic Nuke on an empty Tunarr restores the picks as usual.
-    Kept per server (`server`).
+    writes nothing; the screen PUTs the Nuke's picks only after deploy-selective succeeds (the
+    PUT keeps "managed_names"), so backing out or a failed Nuke leaves this file as it was. It
+    is never deleted for a Nuke. Setup's automatic Nuke on an empty Tunarr restores and
+    autosaves the picks as usual. Kept per server (`server`).
     """
     p = _planner_state_path(server)
     if not p.exists():
@@ -2667,7 +2668,8 @@ def save_planner_state(state: dict, server: str = ""):
 @router.delete("/pipeline/planner-state")
 def delete_planner_state(server: str = ""):
     """Clear the Planner memory for one server, "managed_names" included (the Planner's
-    "Clear all" button). A Nuke doesn't call this — see get_planner_state."""
+    "Clear all" button, outside Nuke mode — in Nuke mode Clear all is in memory only). A Nuke
+    never calls this — see get_planner_state."""
     p = _planner_state_path(server)
     if p.exists():
         p.unlink()

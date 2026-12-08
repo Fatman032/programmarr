@@ -84,6 +84,9 @@ const cid = {
 
 interface PlannerState {
   loaded: boolean;
+  // Which Planner the picks were restored for ("nuke"|"edit" + ":" + server, see plannerLoadKey).
+  // Picks loaded for another mode or server are never autosaved; the Planner restores afresh.
+  loadedFor?: string;
   facets: LibraryFacets | null;
   activeGenres: Record<string, boolean>;   // genre tag → in play
   activeDecades: Record<string, boolean>;  // decade label → in play
@@ -104,6 +107,15 @@ function plannerDefaults(f: LibraryFacets | null): PlannerStateFile {
     aiExtras: false, commEnabled: false, commListId: null, commListIds: [], commPad: '5', autoUpdate: false,
   };
 }
+
+/** Which Planner is on screen: a clicked Nuke's (blank, saves nothing) or the saved picks', per server. */
+function plannerLoadKey(nukeChosen: boolean, server: SetupState['server']): string {
+  return `${nukeChosen ? 'nuke' : 'edit'}:${server}`;
+}
+
+/** The picks a Nuke was built from, held in memory until its deploy: they replace that
+ *  server's saved picks only once the Nuke deploy succeeds (backing out changes nothing). */
+interface NukePicks { server: SetupState['server']; state: PlannerStateFile; }
 
 /** What the Planner opens with: the saved choices, or the defaults when nothing is saved —
  *  and always the defaults after the user clicked Nuke, because a Nuke starts over. */
@@ -277,11 +289,15 @@ function SetupStep({ setup, onChange, onDone, onNuke, onEdit }: {
   }, [setup.mode, nukeStart, setup.start]);
 
   useEffect(() => {
+    // Results that arrive after the user has moved on from Setup are ignored: above all, the
+    // default-mode onChange below must not flip the mode under a Planner that's already open.
+    let cancelled = false;
     Promise.all([
-      api.getConfigStatus().then(s => setHasTmdb(s.has_tmdb)).catch(() => {}),
-      api.getChannels().then(f => setManaged((f.channels ?? []).filter(c => typeof c.number === 'number'))).catch(() => {}),
-      api.getUnmanagedChannels().then(r => { setUnmanaged(r.channels); setUnmanagedUnreadable(!r.readable); }).catch(() => setUnmanagedUnreadable(true)),
+      api.getConfigStatus().then(s => { if (!cancelled) setHasTmdb(s.has_tmdb); }).catch(() => {}),
+      api.getChannels().then(f => { if (!cancelled) setManaged((f.channels ?? []).filter(c => typeof c.number === 'number')); }).catch(() => {}),
+      api.getUnmanagedChannels().then(r => { if (!cancelled) { setUnmanaged(r.channels); setUnmanagedUnreadable(!r.readable); } }).catch(() => { if (!cancelled) setUnmanagedUnreadable(true); }),
       api.getTunarrChannels().then(chs => {
+        if (cancelled) return;
         const sorted = [...chs].sort((a, b) => a.number - b.number);
         setTunarrChannels(sorted);
         const all = new Set(sorted.map(c => c.number));
@@ -293,7 +309,8 @@ function SetupStep({ setup, onChange, onDone, onNuke, onEdit }: {
           ? { mode: defaultMode, protectedNums: [...all], start: calcStart(defaultMode, all) }
           : { mode: defaultMode, protectedNums: [...all] });
       }).catch(() => {}),
-    ]).finally(() => setLoading(false));
+    ]).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -495,7 +512,9 @@ function SetupStep({ setup, onChange, onDone, onNuke, onEdit }: {
       )}
 
       <Group>
-        <Button color="orange" rightSection={<IconArrowRight size={15} />} onClick={onDone}>
+        {/* Waits for the channel read: it sets the mode, protected numbers and start, which the
+            rest of the run builds on (a failed read still ends the wait). */}
+        <Button color="orange" rightSection={<IconArrowRight size={15} />} onClick={onDone} loading={loading}>
           {setup.method === 'collections' ? 'Continue to Collections' : 'Continue to Export'}
         </Button>
       </Group>
@@ -928,16 +947,22 @@ function FranchiseCard({ franchise, isSelected, checkedTitles, live, onToggle, o
   );
 }
 
-function PlannerStep({ planner, setPlanner, setup, nukeChosen, aiExtras, setAiExtras, onDone }: {
+function PlannerStep({ planner, setPlanner, setup, nukeChosen, setNukePicks, aiExtras, setAiExtras, onDone }: {
   planner: PlannerState;
   setPlanner: (p: PlannerState | ((prev: PlannerState) => PlannerState)) => void;
   setup: SetupState;
-  nukeChosen: boolean;  // the user clicked Nuke: start from the defaults, restore nothing
+  // The user clicked Nuke: start from the defaults, restore nothing and save nothing — the
+  // picks built here go to setNukePicks, and DeployStep saves them once the Nuke succeeds.
+  nukeChosen: boolean;
+  setNukePicks: (p: NukePicks | null) => void;
   aiExtras: boolean;
   setAiExtras: (v: boolean) => void;
   onDone: () => void;
 }) {
-  const [loading, setLoading] = useState(!planner.loaded);
+  // The picks in memory count only if they were restored for this mode and server.
+  const loadKey = plannerLoadKey(nukeChosen, setup.server);
+  const loadedHere = planner.loaded && planner.loadedFor === loadKey;
+  const [loading, setLoading] = useState(!loadedHere);
   const [error, setError] = useState<string | null>(null);
   const [building, setBuilding] = useState(false);
   const [showMore, setShowMore] = useState(false);
@@ -1125,11 +1150,13 @@ function PlannerStep({ planner, setPlanner, setup, nukeChosen, aiExtras, setAiEx
   const restoredRef = useRef(false);
 
   useEffect(() => {
-    // Already loaded (e.g. returning to the Planner step within a session): the picks
-    // are in parent state — just mark restore complete so the debounced save can run.
-    if (planner.loaded) { setLoading(false); restoredRef.current = true; return; }
+    // Already loaded for this mode and server (e.g. returning to the Planner step within a
+    // session): the picks are in parent state — just mark restore complete so the debounced
+    // save can run. Picks loaded for another mode/server are restored afresh instead.
+    if (loadedHere) { setLoading(false); restoredRef.current = true; return; }
 
     // A restore that finishes after the Planner unmounted must not write into parent state.
+    // Run keys PlannerStep on loadKey, so a mode/server change remounts it and cancels this.
     let cancelled = false;
     Promise.all([
       api.getFacets(),
@@ -1141,8 +1168,9 @@ function PlannerStep({ planner, setPlanner, setup, nukeChosen, aiExtras, setAiEx
         setProgrammingBlocks(blocks);
         if (!f.exists) { setError('Run Export first.'); return; }
         // Saved choices are restored, unless the user clicked Nuke: then the Planner starts
-        // from the defaults (the autosave below writes them over the old picks; the server
-        // keeps managed_names). Setup's automatic Nuke on an empty Tunarr doesn't count.
+        // from the defaults, and nothing is saved until the Nuke deploy succeeds (the saved
+        // picks stay as they were if the user backs out). Setup's automatic Nuke on an empty
+        // Tunarr doesn't count.
         const s = plannerStateForMode(savedState as PlannerStateFile | null, nukeChosen, f);
         setAiExtras(s.aiExtras);
         setCommEnabled(s.commEnabled);
@@ -1151,7 +1179,7 @@ function PlannerStep({ planner, setPlanner, setup, nukeChosen, aiExtras, setAiEx
         setAutoUpdate(s.autoUpdate);
 
         setPlanner({ ...planner, facets: f, activeGenres: s.activeGenres, activeDecades: s.activeDecades,
-          selected: s.selected, curate: s.curate, loaded: true });
+          selected: s.selected, curate: s.curate, loaded: true, loadedFor: loadKey });
         restoredRef.current = true;
       })
       .catch(e => { if (!cancelled) setError(e.message); })
@@ -1189,9 +1217,13 @@ function PlannerStep({ planner, setPlanner, setup, nukeChosen, aiExtras, setAiEx
 
   // Debounced save: persist the full planner intent 500ms after any change.
   // Guard: skip until the initial restore has completed so we don't clobber the saved file
-  // with an empty state on first mount.
+  // with an empty state on first mount. Never in Nuke mode: the old picks must survive until
+  // the Nuke deploy succeeds (DeployStep saves the Nuke's picks then).
   useEffect(() => {
-    if (!restoredRef.current) return;
+    if (!restoredRef.current || nukeChosen) return;
+    // Belt and braces: only picks restored for this mode and server are ever saved — never
+    // blanks, or a Nuke's picks left in memory after the mode changed underneath.
+    if (!planner.loaded || planner.loadedFor !== loadKey) return;
     const stateToSave: PlannerStateFile = {
       activeGenres: planner.activeGenres,
       activeDecades: planner.activeDecades,
@@ -1309,7 +1341,8 @@ function PlannerStep({ planner, setPlanner, setup, nukeChosen, aiExtras, setAiEx
       const extras = [commercials && 'commercials', autoUpdate && 'auto-update'].filter(Boolean).join(' + ');
       notifications.show({ message: `${r.count} channels built${extras ? ` (${extras})` : ''}`, color: 'green', icon: <IconCheck size={14} /> });
 
-      // Persist planner intent so Add/Edit mode can restore it next time.
+      // Persist planner intent so Add/Edit mode can restore it next time — for a Nuke, only
+      // once its deploy succeeds (held in memory until then, with the server it was built for).
       const stateToSave: PlannerStateFile = {
         activeGenres: planner.activeGenres,
         activeDecades: planner.activeDecades,
@@ -1322,7 +1355,8 @@ function PlannerStep({ planner, setPlanner, setup, nukeChosen, aiExtras, setAiEx
         commPad,
         autoUpdate,
       };
-      api.savePlannerState(stateToSave, setup.server).catch(() => {});
+      if (nukeChosen) setNukePicks({ server: setup.server, state: stateToSave });
+      else api.savePlannerState(stateToSave, setup.server).catch(() => {});
 
       onDone();
     } catch (e: any) {
@@ -1338,7 +1372,9 @@ function PlannerStep({ planner, setPlanner, setup, nukeChosen, aiExtras, setAiEx
     setCommListIds(d.commListIds ?? []);
     setCommPad(d.commPad);
     setAutoUpdate(d.autoUpdate);
-    api.deletePlannerState(setup.server).catch(() => {});
+    // In Nuke mode this is in memory only: deleting would also drop the saved picks and
+    // managed_names before the Nuke has run.
+    if (!nukeChosen) api.deletePlannerState(setup.server).catch(() => {});
     restoredRef.current = false;
     setTimeout(() => { restoredRef.current = true; }, 0);
     closeReset();
@@ -2137,7 +2173,11 @@ function parseProbeChannels(lines: string[]): ChannelSel[] {
 
 type CascadeStatus = 'pending' | 'running' | 'ok' | 'warn' | 'skip';
 
-function DeployStep({ setup }: { setup: SetupState }) {
+function DeployStep({ setup, nukePicks, onNukePicksSaved }: {
+  setup: SetupState;
+  nukePicks: NukePicks | null;  // the clicked Nuke's Planner picks, saved only if it succeeds
+  onNukePicksSaved: () => void;
+}) {
   const [probeLines, setProbeLines] = useState<string[]>([]);
   const [probeDone, setProbeDone] = useState(false);
   const [probeOk, setProbeOk] = useState(false);
@@ -2344,6 +2384,17 @@ function DeployStep({ setup }: { setup: SetupState }) {
     }
     const dok = dcode === 0; setDeployOk(dok);
     if (!dok) { setPhase('done'); return; }
+
+    // A clicked Nuke succeeded: only now do its picks replace the saved ones, for the server
+    // they were built for (the draft's). The PUT keeps the managed_names this deploy just wrote.
+    if (setup.mode === 'nuke' && nukePicks) {
+      try {
+        await api.savePlannerState(nukePicks.state, nukePicks.server);
+        onNukePicksSaved();
+      } catch (e: any) {
+        addDeployLine(`! Could not save your Planner picks: ${e?.message || 'the request failed'}`);
+      }
+    }
 
     // 2) Art (optional)
     if (setup.fetchArt) {
@@ -2805,22 +2856,43 @@ export default function Run() {
   const [aiExtras, setAiExtras] = useState(false);
   // Set only by a click on the Nuke card, cleared by a click on Add/Edit. Setup's automatic
   // Nuke on an empty Tunarr leaves it alone, so the saved picks still come back then. The
-  // Planner only sees it while the mode is still Nuke: going back to Setup can switch the
-  // mode to Edit without a click (its first-load default), and Edit must restore the picks.
+  // Planner only sees it while the mode is still Nuke, and leaveNuke clears it when the mode
+  // leaves Nuke (going back to Setup can switch it to Edit without a click — its first-load
+  // default), because Edit must restore the saved picks.
   const [nukeChosen, setNukeChosen] = useState(false);
+  // The picks a clicked Nuke was built from (set by the Planner's build). Nothing is saved
+  // while in Nuke mode; DeployStep saves these only when the Nuke deploy succeeds.
+  const [nukePicks, setNukePicks] = useState<NukePicks | null>(null);
 
   const { method, includeCollections } = setup;
 
   // Called when the user clicks Nuke (the Planner isn't on screen then — the Stepper mounts
   // only the Setup step). Drops the in-memory picks so the Planner reloads when it next opens:
-  // with nukeChosen it starts from plannerDefaults (same as "Clear all"); if the user clicks
-  // Edit first, it restores the saved picks, which this never touches. AI Extras goes off now
-  // so its step leaves the stepper.
+  // with nukeChosen it starts from plannerDefaults (same as "Clear all") and saves nothing; if
+  // the user clicks Edit first, it restores the saved picks, which this never touches. AI
+  // Extras goes off now so its step leaves the stepper.
   function handleNuke() {
     setNukeChosen(true);
+    setNukePicks(null);
     setPlanner(blankPlanner);
     setAiExtras(false);
   }
+
+  // Leaving a clicked Nuke — a click on Add/Edit, or Setup switching the mode back to Edit on
+  // its own when the user returns to it. The picks in memory were made for the Nuke, so they
+  // go too: the Planner reloads and Edit restores the saved picks (an Edit autosave must never
+  // write the Nuke's picks over them).
+  function leaveNuke() {
+    if (!nukeChosen) return;
+    setNukeChosen(false);
+    setNukePicks(null);
+    setPlanner(blankPlanner);
+    setAiExtras(false);
+  }
+  useEffect(() => {
+    if (setup.mode !== 'nuke') leaveNuke();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setup.mode]);
 
   // Pools the user flagged for AI tonal-splitting (✨ on a broad/decade pick).
   const curatePools = Object.entries(planner.selected)
@@ -2843,7 +2915,14 @@ export default function Run() {
 
   const next = () => setStep(s => Math.min(s + 1, steps.length - 1));
 
-  function patchSetup(p: Partial<SetupState>) { setSetup(s => ({ ...s, ...p })); }
+  function patchSetup(p: Partial<SetupState>) {
+    // Held Nuke picks belong to the server and method they were built with; a change there
+    // means the Planner must build again (or isn't used), so they no longer describe the deploy.
+    if ((p.server !== undefined && p.server !== setup.server) || (p.method !== undefined && p.method !== setup.method)) {
+      setNukePicks(null);
+    }
+    setSetup(s => ({ ...s, ...p }));
+  }
 
   return (
     <Stack gap="lg">
@@ -2853,12 +2932,12 @@ export default function Run() {
         {steps.map(s => (
           <Stepper.Step key={s.key} label={s.label} description={s.desc}>
             <Box mt="lg">
-              {s.key === 'setup' && <SetupStep setup={setup} onChange={patchSetup} onDone={next} onNuke={handleNuke} onEdit={() => setNukeChosen(false)} />}
+              {s.key === 'setup' && <SetupStep setup={setup} onChange={patchSetup} onDone={next} onNuke={handleNuke} onEdit={leaveNuke} />}
               {s.key === 'export' && <ExportStep onDone={next} server={setup.server} />}
-              {s.key === 'planner' && <PlannerStep planner={planner} setPlanner={setPlanner} setup={setup} nukeChosen={nukeChosen && setup.mode === 'nuke'} aiExtras={aiExtras} setAiExtras={setAiExtras} onDone={next} />}
+              {s.key === 'planner' && <PlannerStep key={plannerLoadKey(nukeChosen && setup.mode === 'nuke', setup.server)} planner={planner} setPlanner={setPlanner} setup={setup} nukeChosen={nukeChosen && setup.mode === 'nuke'} setNukePicks={setNukePicks} aiExtras={aiExtras} setAiExtras={setAiExtras} onDone={next} />}
               {s.key === 'discover' && <DiscoverStep discover curatePools={curatePools} onDone={next} />}
               {s.key === 'collections' && <CollectionsStep start={setup.start} onDone={next} server={setup.server} />}
-              {s.key === 'deploy' && <DeployStep setup={setup} />}
+              {s.key === 'deploy' && <DeployStep setup={setup} nukePicks={nukeChosen && setup.mode === 'nuke' ? nukePicks : null} onNukePicksSaved={() => setNukePicks(null)} />}
             </Box>
           </Stepper.Step>
         ))}
