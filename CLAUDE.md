@@ -511,8 +511,10 @@ pushing; after each bug-fix release, `main` is merged into `beta`.
 `CHANGELOG.md` entry.
 
 **GitHub Releases are notes only** — they build nothing. The in-app update banner
-(`GET /api/update-check`) polls this fork's latest release (`Fatman032/programmarr`,
-`/releases/latest`, so pre-releases are skipped).
+(`GET /api/update-check`) reads this fork's releases (`Fatman032/programmarr`, the
+newest 100). A pre-release install is offered the highest one, including
+pre-releases, so `1.2.0-beta.2` sees `1.2.0-beta.3` and then `1.2.0`. A stable
+install is offered only non-pre-releases, so `:latest` is not pointed at a beta.
 
 **SemVer:** patch = fixes/tweaks; minor = new features/UI/flags/endpoints; major = breaking
 pipeline/schema/API changes.

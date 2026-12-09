@@ -16,41 +16,74 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 import channel_engine  # noqa: E402
 
-GITHUB_LATEST_RELEASE = (
-    "https://api.github.com/repos/Fatman032/programmarr/releases/latest"
+# The releases list, not /releases/latest: GitHub's "latest" skips pre-releases,
+# so a beta install never saw a newer beta. per_page=100 covers this repo's tags.
+GITHUB_RELEASES = (
+    "https://api.github.com/repos/Fatman032/programmarr/releases?per_page=100"
 )
 
-# Notifier cache: one GitHub hit per _UPDATE_TTL seconds, regardless of UI loads.
+# Notifier cache: one GitHub hit per _UPDATE_TTL seconds for one running version.
+# A beta install and a stable install must not share that cached release.
 _UPDATE_TTL = 6 * 3600
-_update_cache: dict = {"at": 0.0, "data": None}
+_update_cache: dict = {"at": 0.0, "data": None, "current": None}
 
 
-def _parse_semver(s: str) -> tuple[int, int, int]:
-    """'v0.10.1' -> (0, 10, 1). Tolerant: missing parts -> 0; a pre-release suffix
-    on a part ('1-beta') keeps only the leading digits. Raises ValueError on no digits."""
-    s = (s or "").strip().lstrip("vV")
-    if not s:
+def _version_key(s: str) -> tuple:
+    """Comparable key. A higher key is a newer version.
+
+    'v1.2.0-beta.2' < 'v1.2.0-beta.10' < 'v1.2.0' < 'v1.2.1'. A leading v is
+    ignored, as is build metadata after '+'. Missing core parts are 0.
+    Raises ValueError when the core has no digits.
+    """
+    raw = (s or "").strip().lstrip("vV").split("+", 1)[0].strip()
+    if not raw:
         raise ValueError("empty version")
-    out = []
-    for part in s.split(".")[:3]:
+    core_s, _, pre_s = raw.partition("-")
+    if not any(ch.isdigit() for ch in core_s):
+        raise ValueError("no digits")
+    core: list[int] = []
+    for part in core_s.split(".")[:3]:
         digits = ""
         for ch in part:
             if ch.isdigit():
                 digits += ch
             else:
                 break
-        out.append(int(digits) if digits else 0)
-    while len(out) < 3:
-        out.append(0)
-    return tuple(out)  # type: ignore[return-value]
+        core.append(int(digits) if digits else 0)
+    while len(core) < 3:
+        core.append(0)
+    pre: list[tuple] = []
+    if pre_s:
+        for ident in pre_s.split("."):
+            if not ident:
+                continue
+            # Numbers sort before text, and by value, so beta.10 beats beta.2.
+            if ident.isdigit():
+                pre.append((0, int(ident)))
+            else:
+                pre.append((1, ident))
+    # Same core: a final release sorts after every pre-release of that version.
+    return (tuple(core), 0 if pre else 1, tuple(pre))
+
+
+def _is_prerelease(s: str) -> bool:
+    try:
+        return _version_key(s)[1] == 0
+    except ValueError:
+        return False
 
 
 def is_newer(latest: str, current: str) -> bool:
     """True iff `latest` is a strictly higher semver than `current`. Never raises;
     any unparseable input (or empty `current`) yields False so a failed check
-    degrades to 'no update' rather than crashing the UI."""
+    degrades to 'no update' rather than crashing the UI.
+
+    Pre-release ids count: 1.2.0-beta.2 < 1.2.0-beta.3 < 1.2.0.
+    """
     try:
-        return _parse_semver(latest) > _parse_semver(current)
+        if not (current or "").strip():
+            return False
+        return _version_key(latest) > _version_key(current)
     except Exception:
         return False
 
@@ -244,21 +277,54 @@ def test_connection(body: ConnectionTest):
     return out
 
 
-def _fetch_latest_release() -> dict | None:
-    """Hit the GitHub Releases API for the newest published release. Returns
-    {latest, name, url} or None on any failure. GitHub requires a User-Agent."""
+def _pick_release(releases: list, current: str) -> dict | None:
+    """Newest published release this running version should be offered.
+
+    A pre-release install sees pre-releases, so 1.3.0-beta.1 is offered
+    1.3.0-beta.2 (and a later stable, which sorts higher). A stable install
+    does not, so the :latest image is not pointed at a beta. A tag with a
+    pre-release suffix counts even if the GitHub pre-release box was left
+    off. Drafts are skipped. The highest semver wins; the list is not in
+    version order.
+    """
+    want_pre = _is_prerelease(current)
+    best = None
+    best_key = None
+    for rel in releases:
+        if not isinstance(rel, dict) or rel.get("draft"):
+            continue
+        tag = rel.get("tag_name") or ""
+        try:
+            key = _version_key(tag)
+        except ValueError:
+            continue
+        is_pre = bool(rel.get("prerelease")) or key[1] == 0
+        if is_pre and not want_pre:
+            continue
+        if best_key is None or key > best_key:
+            best_key = key
+            best = {
+                "latest": tag.strip().lstrip("vV"),
+                "name": rel.get("name") or tag,
+                "url": rel.get("html_url") or "",
+            }
+    return best
+
+
+def _fetch_latest_release(current: str = "") -> dict | None:
+    """Read this fork's published releases and pick the one `current` should
+    see. Returns {latest, name, url} or None on any failure. GitHub requires
+    a User-Agent."""
     try:
         req = urllib.request.Request(
-            GITHUB_LATEST_RELEASE,
+            GITHUB_RELEASES,
             headers={"Accept": "application/vnd.github+json", "User-Agent": "programmarr"},
         )
         with urllib.request.urlopen(req, timeout=5) as r:
-            rel = json.loads(r.read())
-        return {
-            "latest": (rel.get("tag_name") or "").lstrip("vV"),
-            "name": rel.get("name") or rel.get("tag_name") or "",
-            "url": rel.get("html_url") or "",
-        }
+            payload = json.loads(r.read())
+        if not isinstance(payload, list):
+            return None
+        return _pick_release(payload, current)
     except Exception:
         return None
 
@@ -267,21 +333,27 @@ def _fetch_latest_release() -> dict | None:
 def update_check(current: str = ""):
     """Is a newer release available? `current` is the running app version (the
     frontend passes its baked-in package.json version). Off when the user has
-    disabled update checks. Result cached server-side for _UPDATE_TTL."""
+    disabled update checks. Result cached server-side for _UPDATE_TTL, one
+    entry for the running version that was fetched."""
     cfg = load_config()
     if not cfg.get("update_check_enabled", True):
         return {"enabled": False}
 
     now = time.time()
-    if now - _update_cache["at"] > _UPDATE_TTL:
+    same = _update_cache.get("current") == current
+    if not same or now - _update_cache["at"] > _UPDATE_TTL:
         # Stamp `at` BEFORE the blocking fetch so a racing threadpool request sees a
         # fresh timestamp and skips it — worst case is one stale read, not two GitHub
-        # hits. Keep any prior (stale) data on failure; accept a 6h gap on outage
-        # rather than hammering GitHub from a home lab.
+        # hits. Keep any prior data for this same running version on failure; a
+        # different version must not reuse it. Accept a 6h gap on outage rather
+        # than hammering GitHub from a home lab.
         _update_cache["at"] = now
-        fetched = _fetch_latest_release()
+        fetched = _fetch_latest_release(current)
         if fetched is not None:
             _update_cache["data"] = fetched
+        elif not same:
+            _update_cache["data"] = None
+        _update_cache["current"] = current
 
     data = _update_cache["data"]
     if not data:
