@@ -271,7 +271,7 @@ can leave it ahead of Tunarr until Apply or a deploy. Two rules:
      place; they are always written together.
    - Channels-editor record edits that don't touch Tunarr (`channels_router.save`):
      `PUT /api/channels/{number}` (Save — a rename waits for Apply via `tunarr_name`; the
-     URL's number always wins, since an existing channel keeps its number (owner rule 12), and
+     URL's number always wins, since an existing channel keeps its number (owner rule 13), and
      a missing `server`/`icon` keeps the old one), `PUT /api/channels` (whole file; renames
      tracked per number like Save), `DELETE /api/channels/{number}` (the Channels-page
      "Stop managing" button; the Tunarr channel stays and shows as an orphan).
