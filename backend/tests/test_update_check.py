@@ -67,24 +67,23 @@ def test_is_newer_orders_beta_identifiers():
 def _reset_update_cache():
     """Each test starts with an empty notifier cache."""
     sr._update_cache["at"] = 0.0
-    sr._update_cache["data"] = None
-    sr._update_cache["current"] = None
+    sr._update_cache["releases"] = None
     yield
 
 
 def test_update_check_disabled_returns_enabled_false(monkeypatch):
     monkeypatch.setattr(sr, "load_config", lambda: {"update_check_enabled": False})
     # Even if a fetch would succeed, disabled short-circuits before any network call.
-    monkeypatch.setattr(sr, "_fetch_latest_release", lambda current="": (_ for _ in ()).throw(AssertionError("must not fetch")))
+    monkeypatch.setattr(sr, "_fetch_releases", lambda: (_ for _ in ()).throw(AssertionError("must not fetch")))
     out = sr.update_check(current="0.5.0")
     assert out == {"enabled": False}
 
 
 def test_update_check_reports_available(monkeypatch):
     monkeypatch.setattr(sr, "load_config", lambda: {})  # absent key => enabled by default
-    monkeypatch.setattr(sr, "_fetch_latest_release", lambda current="": {
-        "latest": "0.6.0", "name": "v0.6.0", "url": "https://example/releases/v0.6.0",
-    })
+    monkeypatch.setattr(sr, "_fetch_releases", lambda: [
+        _release("v0.6.0", "https://example/releases/v0.6.0"),
+    ])
     out = sr.update_check(current="0.5.0")
     assert out["enabled"] is True
     assert out["update_available"] is True
@@ -94,9 +93,9 @@ def test_update_check_reports_available(monkeypatch):
 
 def test_update_check_up_to_date(monkeypatch):
     monkeypatch.setattr(sr, "load_config", lambda: {})
-    monkeypatch.setattr(sr, "_fetch_latest_release", lambda current="": {
-        "latest": "0.5.0", "name": "v0.5.0", "url": "x",
-    })
+    monkeypatch.setattr(sr, "_fetch_releases", lambda: [
+        _release("v0.5.0", "x"),
+    ])
     out = sr.update_check(current="0.5.0")
     assert out["update_available"] is False
 
@@ -105,11 +104,11 @@ def test_update_check_caches_within_ttl(monkeypatch):
     monkeypatch.setattr(sr, "load_config", lambda: {})
     calls = {"n": 0}
 
-    def fake_fetch(current=""):
+    def fake_fetch():
         calls["n"] += 1
-        return {"latest": "0.6.0", "name": "v0.6.0", "url": "x"}
+        return [_release("v0.6.0", "x")]
 
-    monkeypatch.setattr(sr, "_fetch_latest_release", fake_fetch)
+    monkeypatch.setattr(sr, "_fetch_releases", fake_fetch)
     sr.update_check(current="0.5.0")
     sr.update_check(current="0.5.0")
     assert calls["n"] == 1, "second call within TTL must use the cache, not refetch"
@@ -117,7 +116,7 @@ def test_update_check_caches_within_ttl(monkeypatch):
 
 def test_update_check_fetch_failure_is_safe(monkeypatch):
     monkeypatch.setattr(sr, "load_config", lambda: {})
-    monkeypatch.setattr(sr, "_fetch_latest_release", lambda current="": None)  # network down
+    monkeypatch.setattr(sr, "_fetch_releases", lambda: None)  # network down
     out = sr.update_check(current="0.5.0")
     assert out["enabled"] is True
     assert out["update_available"] is False
@@ -128,11 +127,11 @@ def test_update_check_refetches_after_ttl(monkeypatch):
     monkeypatch.setattr(sr, "load_config", lambda: {})
     calls = {"n": 0}
 
-    def fake_fetch(current=""):
+    def fake_fetch():
         calls["n"] += 1
-        return {"latest": "0.6.0", "name": "v0.6.0", "url": "x"}
+        return [_release("v0.6.0", "x")]
 
-    monkeypatch.setattr(sr, "_fetch_latest_release", fake_fetch)
+    monkeypatch.setattr(sr, "_fetch_releases", fake_fetch)
     sr._update_cache["at"] = time.time() - sr._UPDATE_TTL - 1  # force-expire
     sr.update_check(current="0.5.0")   # first call re-stamps + fetches
     sr.update_check(current="0.5.0")   # second is within fresh TTL → cached
@@ -247,15 +246,48 @@ def test_stable_install_ignores_a_beta_tag_even_if_unmarked(monkeypatch):
 
 
 def test_update_check_cache_follows_the_running_version(monkeypatch):
-    def fake_fetch(current=""):
-        if str(current).endswith("beta.1"):
-            return {"latest": "1.3.0-beta.2", "name": "b", "url": "b"}
-        return {"latest": "1.2.4", "name": "s", "url": "s"}
-
-    monkeypatch.setattr(sr, "load_config", lambda: {})
-    monkeypatch.setattr(sr, "_fetch_latest_release", fake_fetch)
+    requested = _mock_releases(monkeypatch, [
+        _release("v1.3.0-beta.2", "https://example/b2", prerelease=True),
+        _release("v1.2.4", "https://example/1.2.4"),
+    ])
     beta = sr.update_check(current="1.3.0-beta.1")
     stable = sr.update_check(current="1.2.3")
+    stale_tab = sr.update_check(current="1.2.2")
+    assert len(requested) == 1, "different running versions within TTL must share one GitHub fetch"
+    assert beta["latest"] == "1.3.0-beta.2"
+    assert beta["update_available"] is True
+    assert stable["latest"] == "1.2.4"
+    assert stable["update_available"] is True
+    assert stale_tab["latest"] == "1.2.4"
+    assert stale_tab["update_available"] is True
+
+
+def test_update_check_keeps_cached_releases_on_refresh_failure(monkeypatch):
+    monkeypatch.setattr(sr, "load_config", lambda: {})
+    calls = {"n": 0}
+
+    def ok_fetch():
+        calls["n"] += 1
+        return [
+            _release("v1.3.0-beta.2", "https://example/b2", prerelease=True),
+            _release("v1.2.4", "https://example/1.2.4"),
+        ]
+
+    monkeypatch.setattr(sr, "_fetch_releases", ok_fetch)
+    assert sr.update_check(current="1.2.3")["latest"] == "1.2.4"
+    assert calls["n"] == 1
+
+    # Force TTL expiry and simulate an outage: keep prior release list and back off for TTL.
+    sr._update_cache["at"] = time.time() - sr._UPDATE_TTL - 1
+
+    def failing_fetch():
+        calls["n"] += 1
+        return None
+
+    monkeypatch.setattr(sr, "_fetch_releases", failing_fetch)
+    beta = sr.update_check(current="1.3.0-beta.1")
+    stable = sr.update_check(current="1.2.3")
+    assert calls["n"] == 2
     assert beta["latest"] == "1.3.0-beta.2"
     assert beta["update_available"] is True
     assert stable["latest"] == "1.2.4"

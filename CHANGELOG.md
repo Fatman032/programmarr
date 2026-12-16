@@ -4,6 +4,14 @@ All notable changes to Programmarr are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- **A beta install now sees newer beta releases** (#13). The update check compares pre-release
+  versions properly and offers beta installs the highest published release including pre-releases,
+  while stable installs continue to see only non-pre-releases.
+
 ## [1.2.4] — 2026-12-05
 
 ### Added

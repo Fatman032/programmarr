@@ -22,10 +22,10 @@ GITHUB_RELEASES = (
     "https://api.github.com/repos/Fatman032/programmarr/releases?per_page=100"
 )
 
-# Notifier cache: one GitHub hit per _UPDATE_TTL seconds for one running version.
-# A beta install and a stable install must not share that cached release.
+# Notifier cache: one GitHub hit per _UPDATE_TTL seconds, regardless of UI loads
+# or running version. Each request picks its target release from the cached list.
 _UPDATE_TTL = 6 * 3600
-_update_cache: dict = {"at": 0.0, "data": None, "current": None}
+_update_cache: dict = {"at": 0.0, "releases": None}
 
 
 def _version_key(s: str) -> tuple:
@@ -311,10 +311,9 @@ def _pick_release(releases: list, current: str) -> dict | None:
     return best
 
 
-def _fetch_latest_release(current: str = "") -> dict | None:
-    """Read this fork's published releases and pick the one `current` should
-    see. Returns {latest, name, url} or None on any failure. GitHub requires
-    a User-Agent."""
+def _fetch_releases() -> list | None:
+    """Fetch this fork's GitHub releases list. Returns the parsed list or None
+    on any failure. GitHub requires a User-Agent."""
     try:
         req = urllib.request.Request(
             GITHUB_RELEASES,
@@ -324,7 +323,7 @@ def _fetch_latest_release(current: str = "") -> dict | None:
             payload = json.loads(r.read())
         if not isinstance(payload, list):
             return None
-        return _pick_release(payload, current)
+        return payload
     except Exception:
         return None
 
@@ -333,29 +332,25 @@ def _fetch_latest_release(current: str = "") -> dict | None:
 def update_check(current: str = ""):
     """Is a newer release available? `current` is the running app version (the
     frontend passes its baked-in package.json version). Off when the user has
-    disabled update checks. Result cached server-side for _UPDATE_TTL, one
-    entry for the running version that was fetched."""
+    disabled update checks. The GitHub releases list is cached server-side for
+    _UPDATE_TTL, and the target release for `current` is picked from it."""
     cfg = load_config()
     if not cfg.get("update_check_enabled", True):
         return {"enabled": False}
 
     now = time.time()
-    same = _update_cache.get("current") == current
-    if not same or now - _update_cache["at"] > _UPDATE_TTL:
+    if now - _update_cache["at"] > _UPDATE_TTL:
         # Stamp `at` BEFORE the blocking fetch so a racing threadpool request sees a
         # fresh timestamp and skips it — worst case is one stale read, not two GitHub
-        # hits. Keep any prior data for this same running version on failure; a
-        # different version must not reuse it. Accept a 6h gap on outage rather
-        # than hammering GitHub from a home lab.
+        # hits. Keep any prior cached release list on failure, and accept a 6h gap on
+        # outage rather than hammering GitHub from a home lab.
         _update_cache["at"] = now
-        fetched = _fetch_latest_release(current)
+        fetched = _fetch_releases()
         if fetched is not None:
-            _update_cache["data"] = fetched
-        elif not same:
-            _update_cache["data"] = None
-        _update_cache["current"] = current
+            _update_cache["releases"] = fetched
 
-    data = _update_cache["data"]
+    releases = _update_cache["releases"]
+    data = _pick_release(releases, current) if releases else None
     if not data:
         return {"enabled": True, "update_available": False, "current": current, "latest": None}
     return {
